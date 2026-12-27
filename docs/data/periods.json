@@ -6,9 +6,16 @@
     "date": "2026-12-25",
     "close": 2189.33,
     "count": 4025,
-    "cap": 2200,
+    "cap": 2152.42,
+    "distribution": {
+      "days": 1250,
+      "p20": 1987.3,
+      "p30": 2152.42,
+      "p40": 2241.98,
+      "rank": 0.3304
+    },
     "state": "pause",
-    "reason": "trend",
+    "reason": "cap",
     "flatSince": "2025-10-14",
     "confirmation": 0,
     "label": "暂停定投",
@@ -21,11 +28,12 @@
     "peak250Cents": 437199,
     "deviation": -0.3353462173,
     "drawdown": -0.4992371895,
-    "buyCeiling": 2200
+    "buyCeiling": 2152.42
   },
   "monthlyComparison": [
     {
-      "cap": null,
+      "id": "monthly",
+      "label": "固定月投",
       "first": "2011-07-01",
       "last": "2026-12-25",
       "months": 186,
@@ -35,9 +43,42 @@
       "paid": 186000,
       "cash": 0,
       "value": 245627.316638346,
-      "drawdown": -0.6973997112
+      "drawdown": -0.6973997112,
+      "exposure": 1
     },
     {
+      "id": "dynamic",
+      "label": "动态低位＋退出",
+      "first": "2011-07-01",
+      "last": "2026-12-25",
+      "months": 186,
+      "buys": 43,
+      "sales": 8,
+      "lastExit": "2025-10-15",
+      "paid": 186000,
+      "cash": 198390.5841289739,
+      "value": 198390.5841289739,
+      "drawdown": -0.3234881675,
+      "exposure": 0.1080152683
+    },
+    {
+      "id": "hold",
+      "label": "动态低位不卖出",
+      "first": "2011-07-01",
+      "last": "2026-12-25",
+      "months": 186,
+      "buys": 43,
+      "sales": 0,
+      "lastExit": null,
+      "paid": 186000,
+      "cash": 143000,
+      "value": 228024.0551965901,
+      "drawdown": -0.4703257273,
+      "exposure": 0.5187539771
+    },
+    {
+      "id": "fixed2200",
+      "label": "2,200 点对照",
       "cap": 2200,
       "first": "2011-07-01",
       "last": "2026-12-25",
@@ -48,9 +89,12 @@
       "paid": 186000,
       "cash": 205376.4920438037,
       "value": 205376.4920438037,
-      "drawdown": -0.3234881675
+      "drawdown": -0.3234881675,
+      "exposure": 0.1681027984
     },
     {
+      "id": "fixed2000",
+      "label": "2,000 点对照",
       "cap": 2000,
       "first": "2011-07-01",
       "last": "2026-12-25",
@@ -61,9 +105,88 @@
       "paid": 186000,
       "cash": 205816.1089682864,
       "value": 205816.1089682864,
-      "drawdown": -0.3234881675
+      "drawdown": -0.3234881675,
+      "exposure": 0.1431334939
     }
   ],
+  "validation": {
+    "rolling": {
+      "months": 36,
+      "count": 101,
+      "first": "2015-08-03",
+      "last": "2026-11-30",
+      "beatMonthly": 54,
+      "lowerDrawdown": 101,
+      "noBuys": 15,
+      "withSales": 57,
+      "beatHold": 11,
+      "lowerThanHold": 37,
+      "forward": {
+        "months": 6,
+        "low": {
+          "count": 28,
+          "positive": 24,
+          "median": 0.1974599409,
+          "worst": -0.125948457
+        },
+        "other": {
+          "count": 103,
+          "positive": 40,
+          "median": -0.0396323415,
+          "worst": -0.373444505
+        },
+        "nonOverlapping": {
+          "count": 6,
+          "positive": 5,
+          "median": 0.0944779751,
+          "worst": -0.0562140695
+        }
+      }
+    },
+    "sensitivity": [
+      {
+        "windowDays": 1250,
+        "percentile": 20,
+        "cap": 1987.3,
+        "buys": 26,
+        "value": 194326.2657308394,
+        "drawdown": -0.2598720176,
+        "exposure": 0.0858642643
+      },
+      {
+        "windowDays": 1250,
+        "percentile": 30,
+        "cap": 2152.42,
+        "buys": 43,
+        "value": 198390.5841289739,
+        "drawdown": -0.3234881675,
+        "exposure": 0.1080152683
+      },
+      {
+        "windowDays": 1250,
+        "percentile": 40,
+        "cap": 2241.98,
+        "buys": 47,
+        "value": 199095.6553219785,
+        "drawdown": -0.3234881675,
+        "exposure": 0.1098688394
+      },
+      {
+        "windowDays": 750,
+        "percentile": 30,
+        "cap": 1950.01,
+        "buys": 61,
+        "value": 198353.6171517349,
+        "drawdown": -0.3234881675,
+        "exposure": 0.1269625055
+      }
+    ],
+    "costs": {
+      "fee": 0.001,
+      "monthly": 245381.9347036426,
+      "dynamic": 198279.9136312137
+    }
+  },
   "views": {
     "day": {
       "rows": [

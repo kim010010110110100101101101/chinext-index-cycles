@@ -1,5 +1,5 @@
-import {planRules,contributionHistory,awaitingClose,periodReplay,entryCaps,defaultCap} from './strategy.js';
-import {comparePlans} from './compare.js';
+import {planRules,contributionHistory,awaitingClose,periodReplay,historyWindow} from './strategy.js';
+import {comparePlans,validatePlans} from './compare.js';
 import {study,periods,swings,startYear,shiftMonth} from './research.js';
 import {num,delta,pct,spark,plot,volumeText} from './chart.js';
 
@@ -11,7 +11,7 @@ let freq=Object.hasOwn(periods,query.get('freq'))?query.get('freq'):'month';
 let date=days.includes(query.get('date'))?query.get('date'):latest;
 let mode=query.get('chart')==='line'?'line':'candle', showMA=query.get('ma')!=='0';
 let threshold=[5,10,15,20].includes(+query.get('threshold'))?+query.get('threshold'):10;
-let cap=entryCaps.includes(Number(query.get('cap')))?Number(query.get('cap')):defaultCap;
+let showZone=query.get('zone')!=='0';
 let lookback=120;
 let views,observer,signals,stale;
 const offsets=new Map();
@@ -39,6 +39,7 @@ function stateReplay(row,focused){
       <span class="state-item" data-state="${s.state}">${s.label}</span>
     </div>
     <div class="replay-values"><span>收盘 <b>${num(row.close)}</b> 点</span>
+      ${row.zone?`<span>低位上沿 <b>${num(row.zone.p30)}</b></span>`:''}
       <span>月投比例 <b>${budget}</b></span></div>`;
 }
 
@@ -48,10 +49,11 @@ function rules(selected){
     return `<div class="rule${state===selected?' applicable':''}"><b>${rule.label}</b><span>${rule.condition}</span>
        <p>${rule.action}</p></div>`;
   }).join('')}</div>
-  <p class="note"><b>低位确认</b>　买入上限指创业板指点位。三条买入条件须连续两个交易日同时满足，任意一条失效就暂停新增并重新计数。月投比例仅适用于当月尚未买入的情况。每月最多投入一次，当月没有机会则保留现金，以后不补投。</p>
-  <p class="note"><b>高位退出</b>　每轮首次进入高位只减仓一次，之后跟踪本轮最高收盘，回落达 8% 优先清仓。若尚未回落 8% 就降至 250 日均线的 110% 以内，停止跟踪。清仓后买入仍需低位确认。</p>
+  <p class="note"><b>低位参考区</b>　将当天之前最近 1,250 个交易日的收盘点位从低到高排列，取第 20 和第 30 百分位作为区间两端。按样本数乘相应比例后向上取整确定名次。历史不足时用已有样本，至少需要此前 250 日。收盘分位为历史样本中不高于当日收盘的比例。</p>
+  <p class="note"><b>低位确认</b>　低于区间下沿仍可参与判断。三条买入条件须连续两个交易日同时满足，任意一条失效就暂停新增并重新计数。月投比例仅适用于当月尚未买入的情况。每月最多投入一次，当月没有机会则保留现金，以后不补投。</p>
+  <p class="note"><b>高位退出</b>　每轮首次进入高位只减仓一次，之后跟踪本轮最高收盘，回落达 8% 优先清仓。若回落不足 8% 时已降至 250 日均线的 110% 以内，停止跟踪。清仓后买入仍需低位确认。</p>
   <p class="note">清仓后尚未恢复定投时，只有在高位条件满足且突破此前 250 日最高收盘时才重启风险提醒。减仓和清仓按信号后的下一交易日考虑执行。提醒仅供有持仓者参考，空仓时无需卖出。看板不会读取实际仓位或下单。</p>
-  <p class="note">固定点位可能长期失效，持续上涨时可能过早退出。均线确认不能排除继续下跌的风险。这些阈值为研究假设，使用 399006 指数进行历史模拟，未验证未来表现。</p>`;
+  <p class="note">历史低位随样本变化，不能预测底部。均线确认后仍可能下跌，提前退出也可能错过持续上涨。这些阈值为研究假设，使用 399006 指数进行历史模拟，未验证未来表现。</p>`;
 }
 function riskHistory(){
   const events=[...signals.values()].filter(s=>s.event).reverse();
@@ -64,32 +66,58 @@ function riskHistory(){
     }).join('')}</div>`;
 }
 function planReason(s){
-  if(s.state==='waiting')return `已收录 ${s.count} 个交易日，需要 250 日。`;
+  if(s.state==='waiting')return `此前有 ${s.count-1} 个交易日，需要至少 250 日。`;
   if(s.event==='exit')return `从 ${s.exitFrom.peakDate} 的 ${num(s.exitFrom.peakCents/100)} 点回落 ${pct(1-s.close*100/s.exitFrom.peakCents,false)}，已达到 8% 清仓线。`;
   if(s.watch)return `${s.watch.start} 起跟踪 · 最高收盘 ${num(s.watch.peakCents/100)} 点 · 清仓线 ${num(s.exitLevel)} 点`;
   return `收盘需 ≤ ${num(s.buyCeiling)} 点 · 连续达标 ${s.confirmation}/2 日 · 每月最多投入一次`;
 }
 function planAction(s){
   if(s.reason==='watch')return '继续跟踪高位回落，已减仓或空仓时无需重复卖出。';
-  if(s.reason==='cap')return `收盘高于所选上限 ${s.cap.toLocaleString('en-US')} 点，继续等待。`;
+  if(s.reason==='cap')return `收盘高于低位区上沿 ${num(s.close-s.cap)} 点，${s.close<s.ma10?'且低于 10 日均线。':'继续等待。'}`;
   if(s.reason==='premium')return '收盘仍高于 250 日均线的 110%，暂停新增。';
   if(s.reason==='trend')return '点位已达标，收盘仍低于 10 日均线，等待企稳。';
   if(s.reason==='confirm')return '首日达标，再等一个交易日确认。';
   return planRules[s.state].action;
 }
 
+function evidence(rolling){
+  const r=rolling,f=r.forward;
+  if(!f.low.count && !f.other.count)return '<p class="note">滚动检验需要完整的 1,250 日历史和已结束的后续月份。</p>';
+  return `<section class="evidence">
+    <h2>历史低位之后，指数表现如何？</h2>
+    <p class="note">使用截至 ${date} 的全部可检验历史。每个月末仅按当时的第 30 百分位分组，从次月首个交易日开盘算到第六个月末收盘，不加入均线或卖出条件。</p>
+    ${table('月末收盘|样本数|半年上涨次数|半年涨跌幅中位数|最差半年涨跌幅',
+      [['低位上沿及以下',f.low],['高于低位上沿',f.other],['低位样本去除重叠',f.nonOverlapping]].map(([name,m])=>`<tr>
+      <td>${name}</td><td>${m.count}</td><td>${m.positive}</td><td>${pct(m.median)}</td><td>${pct(m.worst)}</td></tr>`))}
+    <p class="note">从最早的低位月份开始，每次观察满半年再取下一个低位样本。去重后只剩 ${f.nonOverlapping.count} 次，可能集中在少数行情中，历史上涨比例不能当作下一次上涨概率。</p>
+    ${r.count?`<h2>更换开始月份，结论是否稳定？</h2>
+    <p class="note">${r.first} 至 ${r.last}，每月从空仓开始连续模拟 36 个月。每组均使用此前完整的 ${historyWindow.toLocaleString('en-US')} 日样本。相邻窗口重叠，未纳入截止日所在月。</p>
+    <div class="checks">
+      <div><b>${r.beatMonthly} / ${r.count}</b>期末资产高于固定月投</div>
+      <div><b>${r.lowerDrawdown} / ${r.count}</b>最大回撤小于固定月投</div>
+      <div><b>${r.noBuys} / ${r.count}</b>全程没有买入</div>
+    </div>
+    ${r.withSales?`<p class="note">其中 ${r.withSales} 组发生过卖出。对比相同买点并一直持有，退出规则在 ${r.lowerThanHold} 组降低了回撤，在 ${r.beatHold} 组提高了期末资产。</p>`:''}`:''}
+  </section>`;
+}
 function comparison(){
   const first=lookback===0?days[0]:shiftMonth(date.slice(0,7)+'-01',1-lookback);
-  const results=comparePlans(data,date,first);
-  if(!results.length)return '<p class="note">尚无完整的模拟起点，需要先积累 250 个交易日并进入下一个月。</p>';
-  const base=results[0];
+  const results=comparePlans(data,date,first,signals);
+  if(!results.length)return '<p class="note">尚无完整的模拟起点，需要先获得至少 250 日的历史样本并进入下一个月。</p>';
+  const {sensitivity,costs,rolling}=validatePlans(data,date,first,signals);
+  const [base,plan]=results;
   const cash=v=>Math.round(v).toLocaleString('en-US');
   return `<p class="note">${base.first} 至 ${base.last} · 每月存入 1,000 元 · 共 ${base.months} 期，累计 ${cash(base.paid)} 元</p>
-    ${table('方案|买入月数|卖出次数|期末现金（元）|期末总资产（元）|最大回撤|最近模拟清仓日',results.map(r=>`<tr class="${r.cap===cap?'selected':''}">
-      <td>${r.cap?r.cap.toLocaleString('en-US')+' 点上限':'固定月投'}</td>
-      <td>${r.buys}</td><td>${r.sales}</td><td>${cash(r.cash)}</td><td><b>${cash(r.value)}</b></td><td>${pct(r.drawdown,false)}</td><td>${r.lastExit??'—'}</td></tr>`))}
-    <p class="note">各方案从空仓开始，使用区间开始前的历史行情计算信号。固定月投每月首个交易日开盘买入并持有。上限方案按前一日信号，在当月首次满足条件且开盘未超所选上限时买入一次。卖出按次日开盘模拟，无份额不卖。总资产含现金，最大回撤按剔除外部入金影响的每日收盘净值计算。</p>
-    <p class="note">模拟用指数开盘和收盘代替 ETF 价格，允许小数份额，未计费用、滑点、分红、现金利息及跟踪误差。回撤减少可能源于持有更多现金，无法保证实际成交或收益。</p>`;
+    ${table('方案|期末总资产（元）|最大回撤|平均仓位|买入月数|卖出次数|期末现金（元）|最近模拟清仓日',results.map(r=>`<tr class="${r.id==='dynamic'?'selected':''}">
+      <td>${r.label}</td><td><b>${cash(r.value)}</b></td><td>${pct(r.drawdown,false)}</td><td>${pct(r.exposure,false)}</td><td>${r.buys}</td><td>${r.sales}</td><td>${cash(r.cash)}</td><td>${r.lastExit??'—'}</td></tr>`),'accounts')}
+    <p class="note"><b>动态方案平均仓位 ${pct(plan.exposure,false)}</b>，按每日收盘持仓市值占总资产的比例取平均。持有现金也会降低回撤。两档固定点数仅作为对照。动态低位不卖出组沿用相同买点，单独检验卖出的影响。</p>
+    <p class="note">均从空仓开始。固定月投按每月首日开盘买入并持有。其他方案按前一交易日信号，每月首次符合条件且开盘不超过前一日点位上限时投入一次。减仓和清仓按下一交易日开盘模拟。总资产含现金，最大回撤按剔除入金影响的每日收盘净值计算。</p>
+    <p class="note">主表使用指数模拟 ETF，允许小数份额，未计费用、滑点、分红、现金利息及跟踪误差。若每次买卖按 ${pct(costs.fee,false)} 估算成本，动态退出方案期末 ${cash(costs.dynamic)} 元，固定月投 ${cash(costs.monthly)} 元。</p>
+    <h2>换一个低位标准</h2>
+    <p class="note">仅改变回看天数或分位上限，其余条件相同。参数固定，未按最高历史收益挑选。历史较短时使用当时可得的样本。</p>
+    ${table('历史窗口|分位上限|截止日上限（点）|买入月数|平均仓位|期末总资产（元）|最大回撤',sensitivity.map(r=>`<tr class="${r.windowDays===historyWindow && r.percentile===30?'selected':''}">
+      <td>${r.windowDays.toLocaleString('en-US')} 日</td><td>${r.percentile}%</td><td>${num(r.cap)}</td><td>${r.buys}</td><td>${pct(r.exposure,false)}</td><td>${cash(r.value)}</td><td>${pct(r.drawdown,false)}</td></tr>`),'sensitivity')}
+    ${evidence(rolling)}`;
 }
 function planCard(){
   const s=signals.get(date);
@@ -105,10 +133,10 @@ function planCard(){
         <div class="plan-head"><h2>创业板 ETF 定投</h2><b class="flag">${status}</b><small>${caption} · ${s.date}</small></div>
         <p>${description}</p><small>${reason}</small>
       </div>
-      <div class="cap-picker">买入上限
-        <div class="switch" role="group" aria-label="创业板指买入上限">
-          ${entryCaps.map(c=>`<button data-cap="${c}" aria-pressed="${c===cap}">${c.toLocaleString('en-US')} 点</button>`).join('')}
-        </div>
+      <div class="price-zone">${s.distribution?`
+        <span>低位参考区 · 前 ${s.distribution.days.toLocaleString('en-US')} 日</span>
+        <b>${num(s.distribution.p20)} – ${num(s.distribution.p30)} 点</b>
+        <span>收盘分位 ${pct(s.distribution.rank,false)}</span>`:'低位参考区 · 样本不足'}
       </div>
       <div class="plan-stats">
         ${[['10 日均线',num(s.ma10)],['250 日均线',num(s.ma250)],['偏离 250 日均线',pct(s.deviation)],['距 250 日收盘高点',pct(s.drawdown)]].map(([k,v])=>`<div>${k}<b>${v}</b></div>`).join('')}
@@ -171,6 +199,7 @@ function market() {
           <button data-mode="candle" aria-pressed="${mode==='candle'}">K 线</button><button data-mode="line" aria-pressed="${mode==='line'}">收盘线</button>
         </div>
         <label><input type="checkbox" id="ma" ${showMA?'checked':''}> 均线</label>
+        <label class="zone-toggle"><input type="checkbox" id="zone" ${showZone?'checked':''}> 低位区</label>
         ${showMA?`<div class="legend"><div class="ma5">MA5 <b>${num(last.ma5)}</b></div><div class="ma10">MA10 <b>${num(last.ma10)}</b></div></div>`:''}
       </div>
       <div class="plot" tabindex="0" role="group" aria-label="创业板指${periods[freq]}线和成交量，左右拖动或按方向键逐期查看"></div>
@@ -199,36 +228,37 @@ function market() {
     </section>`;
   const key=date+'-'+freq;
   const replay=$('.state-replay');
-  const quotes=rows.map(r=>({...r,short:short(r),replay:periodReplay(r,signals,stale?latest:null)}));
+  const quotes=rows.map(r=>({...r,short:short(r),zone:signals.get(r.date).distribution,replay:periodReplay(r,signals,stale?latest:null)}));
   observer=plot(quotes,mode,showMA,freq,offsets.get(key),x=>offsets.set(key,x),
-    (row,focused)=>{replay.innerHTML=stateReplay(row,focused);});
+    (row,focused)=>{replay.innerHTML=stateReplay(row,focused);},showZone);
   const details=$('.plan details');
   const updateComparison=()=>{
     const results=$('#comparison');
     results.innerHTML=comparison();
-    const scroller=results.querySelector('.scroll');
-    if(scroller)enableTableDrag(scroller);
+    results.querySelectorAll('.scroll').forEach(enableTableDrag);
   };
-  details.ontoggle=()=>{if(details.open)updateComparison();};
+  details.ontoggle=()=>{if(details.open && details.isConnected && !$('#comparison').hasChildNodes())updateComparison();};
   if(keepOpen)details.open=true;
   $('#lookback').onchange=e=>{lookback=Number(e.target.value);updateComparison();};
+  $('#zone').onchange=e=>{showZone=e.target.checked;render();};
   $('#ma').onchange=e=>{showMA=e.target.checked;render();};
   $('#download').onclick=()=>csv(rows);
 }
 function csv(rows) {
-  const header=['创业板指399006周期','前收盘日','首个交易日','截止日','交易日数','周期状态','前收盘','开盘','最高','最高日期','最低','最低日期','收盘','涨跌点数','涨跌幅(%)','振幅(%)','MA5','MA10','成交量(手)','日均成交量(手)','截止日定投参考','计划投入比例(%)','当日操作','状态起始日','连续达标日数','买入上限(点)','10日均线','250日均线','收盘达标上限(点)','跟踪清仓线(点)'];
+  const header=['创业板指399006周期','前收盘日','首个交易日','截止日','交易日数','周期状态','前收盘','开盘','最高','最高日期','最低','最低日期','收盘','涨跌点数','涨跌幅(%)','振幅(%)','MA5','MA10','成交量(手)','日均成交量(手)','截止日定投参考','计划投入比例(%)','当日操作','状态起始日','连续达标日数','买入上限P30(点)','10日均线','250日均线','收盘达标上限(点)','跟踪清仓线(点)','低位区下沿P20(点)','收盘分位(%)','历史样本日数'];
   const cells=rows.map(r=>{
     const signal=signals.get(r.date);
     return [r.label,r.base,r.from,r.date,r.days,r.inaugural?'发布首期':r.partial?'未完结':'完整',r.previous,r.open,r.high,r.highDate,r.low,r.lowDate,r.close,
       r.change,(r.rate*100).toFixed(6),(r.amplitude*100).toFixed(6),r.ma5?.toFixed(2)??'',r.ma10?.toFixed(2)??'',r.volume,r.dailyVolume.toFixed(2),
       signal.label,signal.fraction==null?'':signal.fraction*100,signal.operation,signal.since,
       signal.state==='waiting'?'':signal.confirmation,signal.cap,signal.ma10?.toFixed(2)??'',signal.ma250?.toFixed(2)??'',
-      signal.buyCeiling??'',signal.exitLevel??''];
+      signal.buyCeiling??'',signal.exitLevel??'',signal.distribution?.p20??'',
+      signal.distribution?(signal.distribution.rank*100).toFixed(4):'',signal.distribution?.days??''];
   });
   const blob=new Blob(['\ufeff'+[header,...cells].map(r=>r.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
   const link=document.createElement('a');
   link.href=URL.createObjectURL(blob);
-  link.download='399006-'+freq+'-'+date+'-'+cap+'.csv';
+  link.download='399006-'+freq+'-'+date+'.csv';
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),2000);
 }
@@ -280,7 +310,7 @@ function method(){
     <p>量柱对应 399006 行情中的成交量，单位为手。周、月、年成交量按期内各交易日加总。日均成交量等于总量除以实际交易日数，未完结期只统计到所选日期。移动鼠标或点按量柱可查看精确手数，CSV 也保留原始手数。</p>
     <p>部分早期月份的东方财富和深交所成交量有差异，历史数据统一按东方财富日线汇总。跨年比较时请留意这一差异。</p>
     <h2>创业板 ETF 定投参考</h2>
-    <p>定投使用的 10 日和 250 日均线分别取截至所选收盘日最近 10、250 个交易日收盘的算术平均。偏离幅度为收盘点位除以 250 日均线再减 1。距高点的幅度用最近 250 个交易日的最高收盘计算，作为高位减仓的判断条件之一。清仓依据高位跟踪开始后的最高收盘计算。样本不足 250 日时不生成信号。判断使用未四舍五入的数值。</p>
+    <p>定投使用的 10 日和 250 日均线分别取截至所选收盘日最近 10、250 个交易日收盘的算术平均。偏离幅度为收盘点位除以 250 日均线再减 1。距高点的幅度用最近 250 个交易日的最高收盘计算，作为高位减仓的判断条件之一。清仓依据高位跟踪开始后的最高收盘计算。此前不足 250 个交易日时不生成信号。绿色阴影取各期截止日当时可见的低位参考区。判断使用未四舍五入的数值。</p>
     ${rules()}
     <h2>连续涨跌与波段</h2>
     <p>周五、自然月末、年末前的最后一期暂标未完结。遇末日休市，在下一期出现时确认。图表和均线包括暂未完结期，涨跌分布、连续期数只用完整期。持平会中断连涨或连跌。平均涨跌幅为各期算术平均。</p>
@@ -306,14 +336,14 @@ function render() {
   views=study(data,date);
   $$('nav a').forEach(a=>a.hash==='#'+page?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   const i=days.indexOf(date);
-  if(signals?.size!==i+1 || signals.get(date)?.cap!==cap)signals=contributionHistory(data,date,cap);
+  if(signals?.size!==i+1)signals=contributionHistory(data,date);
   $('#date').value=date;
   $('#next').disabled=i===days.length-1;
   $('#previous').disabled=!i;
   $('#reset').hidden=date===latest;
   const url=new URL(location.href);
   url.search='';
-  if (cap!==defaultCap) url.searchParams.set('cap',cap);
+  if (!showZone) url.searchParams.set('zone','0');
   if (date!==latest) url.searchParams.set('date',date);
   if (freq!=='month') url.searchParams.set('freq',freq);
   if (mode!=='candle') url.searchParams.set('chart',mode);
@@ -340,7 +370,6 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('button');
   if (!b) return;
   if (b.dataset.freq) freq=b.dataset.freq;
-  else if (b.dataset.cap) cap=Number(b.dataset.cap);
   else if (b.dataset.mode) mode=b.dataset.mode;
   else if (b.dataset.date) {date=b.dataset.date;window.scrollTo(0,0);}
   else return;

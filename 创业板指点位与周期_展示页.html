@@ -257,9 +257,15 @@ input[type=checkbox] {accent-color:#3269e6;margin:0;width:15px;height:15px}
 .plan {position:relative;margin-top:16px;padding:17px 24px}
 .plan-row,.plan-head {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .plan-row {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:clamp(16px,3vw,52px)}
-.cap-picker {font-size:12px;color:var(--muted)}
-.cap-picker .switch {height:34px;width:max-content;margin-top:5px}
-.cap-picker button {padding:0 10px}
+.price-zone {font-size:12px;color:#476b68;background:#eff9f6;border-radius:9px;padding:10px 16px}
+.price-zone b {display:block;font-size:17px;font-weight:650;color:#10695d;margin:3px 0}
+.zone-toggle {color:#107163}
+.zone-toggle input {accent-color:#148272}
+#comparison h2 {margin:20px 0 8px}
+#comparison .evidence {border-top:1px solid var(--border);margin-top:18px}
+.checks {display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0}
+.checks>div {background:#f5f8fe;color:#526984;font-size:13px;padding:12px 14px;border-radius:9px}
+.checks b {display:block;font-size:19px;color:#214988;font-weight:650}
 .backtest {margin:14px 0 0}
 .plan details h2 {font-size:15px}
 #comparison {margin-bottom:18px;padding-bottom:15px;border-bottom:1px solid var(--border)}
@@ -309,6 +315,8 @@ input[type=checkbox] {accent-color:#3269e6;margin:0;width:15px;height:15px}
 @media(max-width:1140px){
  .plan {padding:16px 18px}
  .plan-stats {gap:14px}
+ .price-zone {padding:9px 11px}
+ .price-zone b {font-size:15px}
  .plan details:not([open]) summary {right:18px}
  .state-replay {gap:16px;padding-right:120px}
  .replay-values {gap:16px;padding-left:16px}
@@ -335,15 +343,17 @@ input[type=checkbox] {accent-color:#3269e6;margin:0;width:15px;height:15px}
  .plan-stats b {font-size:14px;margin-top:0}
  .plan-stats>div {display:flex;align-items:baseline;justify-content:space-between;gap:5px;flex-wrap:wrap}
  .plan-row {grid-template-columns:minmax(0,1fr);gap:9px}
- .cap-picker {display:flex;align-items:center;gap:12px}
- .cap-picker .switch {margin-top:0}
- .cap-picker button {padding:0 12px}
+ .price-zone {display:flex;align-items:center;justify-content:space-between;gap:3px 9px;flex-wrap:wrap;padding:8px 10px}
+ .price-zone b {font-size:14px;margin:0}
+ .checks {grid-template-columns:1fr;gap:5px}
+ .checks>div {display:flex;align-items:center;gap:12px;padding:8px 10px;font-size:12px}
+ .checks b {font-size:15px;min-width:76px}
  .plan details:not([open]) summary {margin-top:8px}
- .state-replay {margin-top:10px;padding-top:9px;display:grid;grid-template-rows:20px 27px 20px;gap:4px}
+ .state-replay {margin-top:10px;padding-top:9px;display:grid;grid-template-rows:20px 27px auto;gap:4px}
  .replay-title,.replay-values {display:flex;align-items:baseline;gap:12px}
  .replay-title b {font-size:13px}
  .replay-period {justify-content:space-between;gap:4px}
- .replay-values {padding:0;border:0}
+ .replay-values {padding:0;border:0;gap:6px 12px;flex-wrap:wrap;font-size:11px}
  .state-item {padding:3px 8px}
  .rule-grid {grid-template-columns:1fr;gap:7px}
  .rule {padding:10px}
@@ -531,11 +541,43 @@ function swings(bars,threshold=.10) {
   });
 }
 
-// Limits apply to 399006 index points, never to the ETF's quoted unit price.
+// Fixed examples are retained solely as backtest controls.
 const entryCaps=[2200,2000];
-const defaultCap=entryCaps[0];
+const historyWindow=1250;
+const minHistory=250;
+
+// Insertion after equal values also gives the fraction at or below today's close.
+function upperBound(sorted,x){
+  let lo=0,hi=sorted.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>>1;
+    if(sorted[mid]<=x)lo=mid+1;
+    else hi=mid;
+  }
+  return lo;
+}
+
+// Read today's reference levels BEFORE inserting its close. Prices are in cents.
+function priceDistribution(windowDays=historyWindow){
+  if(!Number.isInteger(windowDays) || windowDays<minHistory)throw Error('历史窗口不足');
+  const sorted=[],ring=[];
+  let cursor=0;
+  return cents=>{
+    const size=sorted.length;
+    const rank=upperBound(sorted,cents);
+    const point=q=>sorted[Math.ceil(size*q/100)-1]/100;
+    const stats=size<minHistory?null:{
+      days:size,p20:point(20),p30:point(30),p40:point(40),rank:rank/size
+    };
+    sorted.splice(rank,0,cents);
+    if(size===windowDays)sorted.splice(upperBound(sorted,ring[cursor])-1,1);
+    ring[cursor]=cents;
+    cursor=(cursor+1)%windowDays;
+    return stats;
+  };
+}
 const planRules={
-  normal:{label:'正常定投',condition:'连续两天收盘均在买入上限内，不高于 250 日均线的 110%，且不低于 10 日均线',action:'若本月尚未定投，下一交易日可按本月预算投入一次，开盘超限则等待。'},
+  normal:{label:'正常定投',condition:'连续两天收盘均不高于历史第 30 百分位，不高于 250 日均线的 110%，且不低于 10 日均线',action:'若本月尚未定投，下一交易日可按本月预算投入一次，开盘超过前一日上限则等待。'},
   pause:{label:'暂停定投',condition:'点位超限、相对位置偏高或企稳不足两天',action:'本期保留现金，等买入条件满足。'},
   trim:{label:'考虑减仓',condition:'收盘高出 250 日均线至少 20%，且距近 250 日最高收盘不超过 10%',action:'暂停新增。有持仓时，下个交易日可考虑减去本策略份额的三分之一。'},
   exit:{label:'清仓',condition:'减仓提醒后，收盘从本轮最高收盘回落至少 8%',action:'下个交易日考虑退出本策略剩余 ETF 份额。已空仓无需操作。'},
@@ -554,7 +596,7 @@ function awaitingClose(asOf,now=Date.now()){
 // Prices and sums use hundredths of a point. Test conditions before rounding.
 function classify({date,cents,sum10,sum250,peak250,priorPeak,cap},previous){
   const scaled=cents*250*100;
-  const inBudget=cents<=cap*100;
+  const inBudget=cents<=Math.round(cap*100);
   const cool=scaled<=110*sum250;
   const stable=cents*10>=sum10;
   const reason=!inBudget?'cap':!cool?'premium':!stable?'trend':'confirm';
@@ -590,8 +632,10 @@ function periodReplay(row,signals,pendingDate){
   return {state,label:operation??label,fraction};
 }
 
-function contributionHistory(archive,asOf=archive.rows.at(-1)[0],cap=defaultCap){
-  if(!entryCaps.includes(cap))throw Error('无效的买入上限');
+function contributionHistory(archive,asOf=archive.rows.at(-1)[0],fixedCap=null,{windowDays=historyWindow,percentile=30}={}){
+  if(fixedCap!==null && !entryCaps.includes(fixedCap))throw Error('无效的买入上限');
+  if(![20,30,40].includes(percentile))throw Error('无效的历史分位');
+  const update=fixedCap===null?priceDistribution(windowDays):null;
   const history=new Map(),closes=[];
   let sum10=0,sum60=0,sum250=0,previous;
   for(const [date,,,,close] of archive.rows.slice(1)){
@@ -604,7 +648,9 @@ function contributionHistory(archive,asOf=archive.rows.at(-1)[0],cap=defaultCap)
     sum250+=cents-(closes.at(-251)??0);
     const peak250=count>=250?Math.max(...closes.slice(-250)):null;
     const priorPeak=previous?.peak250Cents;
-    const decision=count<250?{state:'waiting',reason:'history',confirmation:0}:
+    const distribution=update?.(cents)??null;
+    const cap=fixedCap??distribution?.['p'+percentile]??null;
+    const decision=count<250 || cap===null?{state:'waiting',reason:'history',confirmation:0}:
       classify({date,cents,sum10,sum250,peak250,priorPeak,cap},previous);
     const {state,event,watch}=decision;
     const {label}=planRules[state];
@@ -615,10 +661,10 @@ function contributionHistory(archive,asOf=archive.rows.at(-1)[0],cap=defaultCap)
     const ma10=count>=10?sum10/1000:null;
     const ma60=count>=60?sum60/6000:null;
     const ma250=count>=250?sum250/25000:null;
-    const signal={date,close,count,cap,...decision,label,operation,fraction,since,ma10,ma60,ma250,
+    const signal={date,close,count,cap,distribution,...decision,label,operation,fraction,since,ma10,ma60,ma250,
       peak250Cents:peak250, deviation:ma250==null?null:close/ma250-1,
       drawdown:peak250==null?null:cents/peak250-1,
-      buyCeiling:ma250==null?null:Math.min(cap,Math.floor(sum250*110/25000)/100)};
+      buyCeiling:ma250==null || cap==null?null:Math.min(cap,Math.floor(sum250*110/25000)/100)};
     if(watch)signal.exitLevel=Math.floor(watch.peakCents*92/100)/100;
     history.set(date,signal);
     previous=signal;
@@ -629,8 +675,9 @@ function contributionHistory(archive,asOf=archive.rows.at(-1)[0],cap=defaultCap)
 
 
 // Each account receives the same monthly cash flow. Purchases and sales use
-// the next available opening print. No interest, fees or forced final sale.
-function simulateMonthly(bars,history=null){
+// the next available opening print. No interest or forced final sale.
+function simulateMonthly(bars,history=null,{sellSignals=true,fee=0}={}){
+  let weights=0,sessions=0;
   let cash=0,units=0,months=0,buys=0,sales=0,nav=1,peak=1,drawdown=0;
   let value=0,first=null,last=null,lastExit=null,used=false;
   for(let i=1;i<bars.length;i++){
@@ -650,9 +697,9 @@ function simulateMonthly(bars,history=null){
       cash+=1000;
     }
     const equity=cash+units*open;
-    if(units>0 && (signal?.event==='trim'||signal?.event==='exit')){
+    if(sellSignals && units>0 && (signal?.event==='trim'||signal?.event==='exit')){
       const sell=signal.event==='exit'?units:units/3;
-      cash+=sell*open;
+      cash+=sell*open*(1-fee);
       units-=sell;
       sales++;
       if(signal.event==='exit')lastExit=date;
@@ -660,30 +707,111 @@ function simulateMonthly(bars,history=null){
     // A skipped order leaves this month's allowance available, never past months'.
     if(!used && (!history || (signal.fraction===1 && open<=signal.cap))){
       cash-=1000;
-      units+=1000/open;
+      units+=1000/(open*(1+fee));
       buys++;
       used=true;
     }
     value=cash+units*close;
+    weights+=units*close/value;
+    sessions++;
     nav*=value/equity;
     peak=Math.max(peak,nav);
     drawdown=Math.min(drawdown,nav/peak-1);
     last=date;
   }
-  return {first,last,months,buys,sales,lastExit,paid:months*1000,cash,value,drawdown};
+  return {first,last,months,buys,sales,lastExit,paid:months*1000,cash,value,drawdown,exposure:sessions?weights/sessions:null};
 }
 
-function comparePlans(archive,asOf=archive.rows.at(-1)[0],from='2010-06-01'){
-  // The 250th trading day is the first eligible decision, not an execution day.
-  const eligible=archive.rows.slice(250).filter(r=>r[0]<=asOf);
+function comparisonBars(archive,asOf,from){
+  // The signal day itself needs 250 earlier closes. Include a prior day for orders.
+  const eligible=archive.rows.slice(minHistory+1).filter(r=>r[0]<=asOf);
   const start=eligible.findIndex(row=>row[0]>=from);
   if(start<0)return [];
-  const bars=eligible.slice(Math.max(0,start-1));
+  return eligible.slice(Math.max(0,start-1));
+}
+
+function comparePlans(archive,asOf=archive.rows.at(-1)[0],from='2010-06-01',history=contributionHistory(archive,asOf)){
+  const bars=comparisonBars(archive,asOf,from);
   const base=simulateMonthly(bars);
   if(!base.months)return [];
-  return [{cap:null,...base},...entryCaps.map(cap=>({
-    cap,...simulateMonthly(bars,contributionHistory(archive,asOf,cap))
-  }))];
+  return [
+    {id:'monthly',label:'固定月投',...base},
+    {id:'dynamic',label:'动态低位＋退出',...simulateMonthly(bars,history)},
+    {id:'hold',label:'动态低位不卖出',...simulateMonthly(bars,history,{sellSignals:false})},
+    ...entryCaps.map(cap=>({
+      id:'fixed'+cap,label:cap.toLocaleString('en-US')+' 点对照',cap,
+      ...simulateMonthly(bars,contributionHistory(archive,asOf,cap))
+    }))
+  ];
+}
+
+// Require a full reference window and a following month to prove the last
+// observation month closed. Forward outcomes are diagnostics only, never signals.
+function summarizeMoves(returns){
+  if(!returns.length)return {count:0,positive:0,median:null,worst:null};
+  returns.sort((a,b)=>a-b);
+  const mid=Math.floor(returns.length/2);
+  return {count:returns.length,positive:returns.filter(x=>x>0).length,
+    median:(returns[mid]+returns[Math.floor((returns.length-1)/2)])/2,worst:returns[0]};
+}
+
+function rollingReview(archive,asOf,history){
+  const rows=archive.rows.slice(historyWindow+1).filter(r=>r[0]<=asOf);
+  const starts=[];
+  for(let i=1;i<rows.length;i++){
+    if(rows[i][0].slice(0,7)!==rows[i-1][0].slice(0,7))starts.push(i);
+  }
+  const stats={months:36,count:0,first:null,last:null,beatMonthly:0,lowerDrawdown:0,
+    noBuys:0,withSales:0,beatHold:0,lowerThanHold:0};
+  for(let i=0;i+stats.months<starts.length;i++){
+    const bars=rows.slice(starts[i]-1,starts[i+stats.months]);
+    const base=simulateMonthly(bars);
+    const plan=simulateMonthly(bars,history);
+    stats.count++;
+    stats.first??=plan.first;
+    stats.last=plan.last;
+    if(plan.value>base.value)stats.beatMonthly++;
+    if(plan.drawdown>base.drawdown)stats.lowerDrawdown++;
+    if(!plan.buys)stats.noBuys++;
+    if(plan.sales){
+      const hold=simulateMonthly(bars,history,{sellSignals:false});
+      stats.withSales++;
+      if(plan.value>hold.value)stats.beatHold++;
+      if(plan.drawdown>hold.drawdown)stats.lowerThanHold++;
+    }
+  }
+  const low=[],other=[],spaced=[],horizon=6;
+  let nextStart=0;
+  for(let i=0;i+horizon<starts.length;i++){
+    const start=starts[i],end=starts[i+horizon]-1;
+    const s=history.get(rows[start-1][0]);
+    const change=rows[end][4]/rows[start][1]-1;
+    if(s.close<=s.cap){
+      low.push(change);
+      if(i>=nextStart){
+        spaced.push(change);
+        nextStart=i+horizon;
+      }
+    }else other.push(change);
+  }
+  stats.forward={months:horizon,low:summarizeMoves(low),other:summarizeMoves(other),nonOverlapping:summarizeMoves(spaced)};
+  return stats;
+}
+
+// Report nearby parameters without choosing one based on realized returns.
+function validatePlans(archive,asOf=archive.rows.at(-1)[0],from='2010-06-01',history=contributionHistory(archive,asOf)){
+  const bars=comparisonBars(archive,asOf,from);
+  const fee=.001;
+  const base=simulateMonthly(bars,null,{fee});
+  if(!base.months)return null;
+  const sensitivity=[[historyWindow,20],[historyWindow,30],[historyWindow,40],[750,30]].map(([windowDays,percentile])=>{
+    const signals=windowDays===historyWindow && percentile===30?history:
+      contributionHistory(archive,asOf,null,{windowDays,percentile});
+    const {buys,value,drawdown,exposure}=simulateMonthly(bars,signals);
+    return {windowDays,percentile,cap:signals.get(base.last).cap,buys,value,drawdown,exposure};
+  });
+  return {rolling:rollingReview(archive,asOf,history),sensitivity,
+    costs:{fee,monthly:base.value,dynamic:simulateMonthly(bars,history,{fee}).value}};
 }
 
 
@@ -721,7 +849,7 @@ function timeline(quotes,freq) {
   return gap.concat(quotes);
 }
 
-function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{},onPeriod=()=>{}) {
+function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{},onPeriod=()=>{},showZone=false) {
   const rows=timeline(quotes,freq),gap=rows.length-quotes.length;
   const el=document.querySelector('.plot'),nav=document.querySelector('.navigator');
   const slider=nav.querySelector('.pan'),range=nav.querySelector('.shown');
@@ -746,6 +874,8 @@ function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{},onPeriod=()=>{})
     if(mode==='line')keys.unshift('close');
     // Keep the same y-axis while the time axis moves.
     const values=quotes.flatMap(r=>[r.high,r.low,...keys.map(k=>r[k])]).filter(v=>v!=null);
+    const zone=showZone?quotes.flatMap((r,i)=>r.zone?[{x:quoteX(i),...r.zone}]:[]):[];
+    for(const b of zone)values.push(b.p20,b.p30);
     const low=Math.min(...values),high=Math.max(...values);
     const target=(high-low||10)/5;
     const magnitude=10**Math.floor(Math.log10(target));
@@ -780,6 +910,14 @@ function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{},onPeriod=()=>{})
       const height=barHeight(r);
       svg+=`<rect class="volume-bar" x="${quoteX(i)-body/2}" y="${volumeBottom-height}" width="${body}" height="${height}" fill="${candleColor(r)}" rx=".7"/>`;
     });
+    if(zone.length){
+      // Only draw dates with a known historical distribution. A step at the
+      // candle boundary keeps the next close out of the preceding interval.
+      const edge=key=>zone.map(b=>`${b.x-step/2},${y(b[key])} ${b.x+step/2},${y(b[key])}`).join(' ');
+      const upper=edge('p30'),lower=edge('p20').split(' ').reverse().join(' ');
+      svg+=`<polygon class="low-zone" fill="#10927e" fill-opacity=".12" points="${upper} ${lower}"/>
+        <path d="M${upper}" fill="none" stroke="#148272" stroke-width="1.2" stroke-dasharray="4 3"/>`;
+    }
     if(mode==='candle'){
       quotes.forEach((r,i)=>{
         const xx=quoteX(i),color=candleColor(r);
@@ -886,7 +1024,7 @@ function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{},onPeriod=()=>{})
         focus.innerHTML+=`<circle cx="${xx}" cy="${y(r.close)}" r="4" fill="#3568ec" stroke="white" stroke-width="1.6"/>`;
         tip.innerHTML=`<b>${r.label}${r.inaugural?' · 发布首期':r.partial?' · 未完结':''}</b>`+
         (r.days>1?`<div>${r.from} 至 ${r.date}</div>`:'')+
-        [['状态复盘',r.replay.label],['开盘',num(r.open)],['最高',num(r.high)],['最低',num(r.low)],['收盘',num(r.close)],
+        [['状态复盘',r.replay.label],...(r.zone?[['低位上沿',num(r.zone.p30)],['收盘分位',pct(r.zone.rank,false)]]:[]),['开盘',num(r.open)],['最高',num(r.high)],['最低',num(r.low)],['收盘',num(r.close)],
          ['涨跌',delta(r.change)+' / '+pct(r.rate)],['振幅',pct(r.amplitude,false)],
          ['成交量',r.volume.toLocaleString('en-US')+' 手'],
          ...(freq==='day'?[]:[['日均成交量',volumeText(r.dailyVolume)]]),
@@ -957,7 +1095,7 @@ let freq=Object.hasOwn(periods,query.get('freq'))?query.get('freq'):'month';
 let date=days.includes(query.get('date'))?query.get('date'):latest;
 let mode=query.get('chart')==='line'?'line':'candle', showMA=query.get('ma')!=='0';
 let threshold=[5,10,15,20].includes(+query.get('threshold'))?+query.get('threshold'):10;
-let cap=entryCaps.includes(Number(query.get('cap')))?Number(query.get('cap')):defaultCap;
+let showZone=query.get('zone')!=='0';
 let lookback=120;
 let views,observer,signals,stale;
 const offsets=new Map();
@@ -985,6 +1123,7 @@ function stateReplay(row,focused){
       <span class="state-item" data-state="${s.state}">${s.label}</span>
     </div>
     <div class="replay-values"><span>收盘 <b>${num(row.close)}</b> 点</span>
+      ${row.zone?`<span>低位上沿 <b>${num(row.zone.p30)}</b></span>`:''}
       <span>月投比例 <b>${budget}</b></span></div>`;
 }
 
@@ -994,10 +1133,11 @@ function rules(selected){
     return `<div class="rule${state===selected?' applicable':''}"><b>${rule.label}</b><span>${rule.condition}</span>
        <p>${rule.action}</p></div>`;
   }).join('')}</div>
-  <p class="note"><b>低位确认</b>　买入上限指创业板指点位。三条买入条件须连续两个交易日同时满足，任意一条失效就暂停新增并重新计数。月投比例仅适用于当月尚未买入的情况。每月最多投入一次，当月没有机会则保留现金，以后不补投。</p>
-  <p class="note"><b>高位退出</b>　每轮首次进入高位只减仓一次，之后跟踪本轮最高收盘，回落达 8% 优先清仓。若尚未回落 8% 就降至 250 日均线的 110% 以内，停止跟踪。清仓后买入仍需低位确认。</p>
+  <p class="note"><b>低位参考区</b>　将当天之前最近 1,250 个交易日的收盘点位从低到高排列，取第 20 和第 30 百分位作为区间两端。按样本数乘相应比例后向上取整确定名次。历史不足时用已有样本，至少需要此前 250 日。收盘分位为历史样本中不高于当日收盘的比例。</p>
+  <p class="note"><b>低位确认</b>　低于区间下沿仍可参与判断。三条买入条件须连续两个交易日同时满足，任意一条失效就暂停新增并重新计数。月投比例仅适用于当月尚未买入的情况。每月最多投入一次，当月没有机会则保留现金，以后不补投。</p>
+  <p class="note"><b>高位退出</b>　每轮首次进入高位只减仓一次，之后跟踪本轮最高收盘，回落达 8% 优先清仓。若回落不足 8% 时已降至 250 日均线的 110% 以内，停止跟踪。清仓后买入仍需低位确认。</p>
   <p class="note">清仓后尚未恢复定投时，只有在高位条件满足且突破此前 250 日最高收盘时才重启风险提醒。减仓和清仓按信号后的下一交易日考虑执行。提醒仅供有持仓者参考，空仓时无需卖出。看板不会读取实际仓位或下单。</p>
-  <p class="note">固定点位可能长期失效，持续上涨时可能过早退出。均线确认不能排除继续下跌的风险。这些阈值为研究假设，使用 399006 指数进行历史模拟，未验证未来表现。</p>`;
+  <p class="note">历史低位随样本变化，不能预测底部。均线确认后仍可能下跌，提前退出也可能错过持续上涨。这些阈值为研究假设，使用 399006 指数进行历史模拟，未验证未来表现。</p>`;
 }
 function riskHistory(){
   const events=[...signals.values()].filter(s=>s.event).reverse();
@@ -1010,32 +1150,58 @@ function riskHistory(){
     }).join('')}</div>`;
 }
 function planReason(s){
-  if(s.state==='waiting')return `已收录 ${s.count} 个交易日，需要 250 日。`;
+  if(s.state==='waiting')return `此前有 ${s.count-1} 个交易日，需要至少 250 日。`;
   if(s.event==='exit')return `从 ${s.exitFrom.peakDate} 的 ${num(s.exitFrom.peakCents/100)} 点回落 ${pct(1-s.close*100/s.exitFrom.peakCents,false)}，已达到 8% 清仓线。`;
   if(s.watch)return `${s.watch.start} 起跟踪 · 最高收盘 ${num(s.watch.peakCents/100)} 点 · 清仓线 ${num(s.exitLevel)} 点`;
   return `收盘需 ≤ ${num(s.buyCeiling)} 点 · 连续达标 ${s.confirmation}/2 日 · 每月最多投入一次`;
 }
 function planAction(s){
   if(s.reason==='watch')return '继续跟踪高位回落，已减仓或空仓时无需重复卖出。';
-  if(s.reason==='cap')return `收盘高于所选上限 ${s.cap.toLocaleString('en-US')} 点，继续等待。`;
+  if(s.reason==='cap')return `收盘高于低位区上沿 ${num(s.close-s.cap)} 点，${s.close<s.ma10?'且低于 10 日均线。':'继续等待。'}`;
   if(s.reason==='premium')return '收盘仍高于 250 日均线的 110%，暂停新增。';
   if(s.reason==='trend')return '点位已达标，收盘仍低于 10 日均线，等待企稳。';
   if(s.reason==='confirm')return '首日达标，再等一个交易日确认。';
   return planRules[s.state].action;
 }
 
+function evidence(rolling){
+  const r=rolling,f=r.forward;
+  if(!f.low.count && !f.other.count)return '<p class="note">滚动检验需要完整的 1,250 日历史和已结束的后续月份。</p>';
+  return `<section class="evidence">
+    <h2>历史低位之后，指数表现如何？</h2>
+    <p class="note">使用截至 ${date} 的全部可检验历史。每个月末仅按当时的第 30 百分位分组，从次月首个交易日开盘算到第六个月末收盘，不加入均线或卖出条件。</p>
+    ${table('月末收盘|样本数|半年上涨次数|半年涨跌幅中位数|最差半年涨跌幅',
+      [['低位上沿及以下',f.low],['高于低位上沿',f.other],['低位样本去除重叠',f.nonOverlapping]].map(([name,m])=>`<tr>
+      <td>${name}</td><td>${m.count}</td><td>${m.positive}</td><td>${pct(m.median)}</td><td>${pct(m.worst)}</td></tr>`))}
+    <p class="note">从最早的低位月份开始，每次观察满半年再取下一个低位样本。去重后只剩 ${f.nonOverlapping.count} 次，可能集中在少数行情中，历史上涨比例不能当作下一次上涨概率。</p>
+    ${r.count?`<h2>更换开始月份，结论是否稳定？</h2>
+    <p class="note">${r.first} 至 ${r.last}，每月从空仓开始连续模拟 36 个月。每组均使用此前完整的 ${historyWindow.toLocaleString('en-US')} 日样本。相邻窗口重叠，未纳入截止日所在月。</p>
+    <div class="checks">
+      <div><b>${r.beatMonthly} / ${r.count}</b>期末资产高于固定月投</div>
+      <div><b>${r.lowerDrawdown} / ${r.count}</b>最大回撤小于固定月投</div>
+      <div><b>${r.noBuys} / ${r.count}</b>全程没有买入</div>
+    </div>
+    ${r.withSales?`<p class="note">其中 ${r.withSales} 组发生过卖出。对比相同买点并一直持有，退出规则在 ${r.lowerThanHold} 组降低了回撤，在 ${r.beatHold} 组提高了期末资产。</p>`:''}`:''}
+  </section>`;
+}
 function comparison(){
   const first=lookback===0?days[0]:shiftMonth(date.slice(0,7)+'-01',1-lookback);
-  const results=comparePlans(data,date,first);
-  if(!results.length)return '<p class="note">尚无完整的模拟起点，需要先积累 250 个交易日并进入下一个月。</p>';
-  const base=results[0];
+  const results=comparePlans(data,date,first,signals);
+  if(!results.length)return '<p class="note">尚无完整的模拟起点，需要先获得至少 250 日的历史样本并进入下一个月。</p>';
+  const {sensitivity,costs,rolling}=validatePlans(data,date,first,signals);
+  const [base,plan]=results;
   const cash=v=>Math.round(v).toLocaleString('en-US');
   return `<p class="note">${base.first} 至 ${base.last} · 每月存入 1,000 元 · 共 ${base.months} 期，累计 ${cash(base.paid)} 元</p>
-    ${table('方案|买入月数|卖出次数|期末现金（元）|期末总资产（元）|最大回撤|最近模拟清仓日',results.map(r=>`<tr class="${r.cap===cap?'selected':''}">
-      <td>${r.cap?r.cap.toLocaleString('en-US')+' 点上限':'固定月投'}</td>
-      <td>${r.buys}</td><td>${r.sales}</td><td>${cash(r.cash)}</td><td><b>${cash(r.value)}</b></td><td>${pct(r.drawdown,false)}</td><td>${r.lastExit??'—'}</td></tr>`))}
-    <p class="note">各方案从空仓开始，使用区间开始前的历史行情计算信号。固定月投每月首个交易日开盘买入并持有。上限方案按前一日信号，在当月首次满足条件且开盘未超所选上限时买入一次。卖出按次日开盘模拟，无份额不卖。总资产含现金，最大回撤按剔除外部入金影响的每日收盘净值计算。</p>
-    <p class="note">模拟用指数开盘和收盘代替 ETF 价格，允许小数份额，未计费用、滑点、分红、现金利息及跟踪误差。回撤减少可能源于持有更多现金，无法保证实际成交或收益。</p>`;
+    ${table('方案|期末总资产（元）|最大回撤|平均仓位|买入月数|卖出次数|期末现金（元）|最近模拟清仓日',results.map(r=>`<tr class="${r.id==='dynamic'?'selected':''}">
+      <td>${r.label}</td><td><b>${cash(r.value)}</b></td><td>${pct(r.drawdown,false)}</td><td>${pct(r.exposure,false)}</td><td>${r.buys}</td><td>${r.sales}</td><td>${cash(r.cash)}</td><td>${r.lastExit??'—'}</td></tr>`),'accounts')}
+    <p class="note"><b>动态方案平均仓位 ${pct(plan.exposure,false)}</b>，按每日收盘持仓市值占总资产的比例取平均。持有现金也会降低回撤。两档固定点数仅作为对照。动态低位不卖出组沿用相同买点，单独检验卖出的影响。</p>
+    <p class="note">均从空仓开始。固定月投按每月首日开盘买入并持有。其他方案按前一交易日信号，每月首次符合条件且开盘不超过前一日点位上限时投入一次。减仓和清仓按下一交易日开盘模拟。总资产含现金，最大回撤按剔除入金影响的每日收盘净值计算。</p>
+    <p class="note">主表使用指数模拟 ETF，允许小数份额，未计费用、滑点、分红、现金利息及跟踪误差。若每次买卖按 ${pct(costs.fee,false)} 估算成本，动态退出方案期末 ${cash(costs.dynamic)} 元，固定月投 ${cash(costs.monthly)} 元。</p>
+    <h2>换一个低位标准</h2>
+    <p class="note">仅改变回看天数或分位上限，其余条件相同。参数固定，未按最高历史收益挑选。历史较短时使用当时可得的样本。</p>
+    ${table('历史窗口|分位上限|截止日上限（点）|买入月数|平均仓位|期末总资产（元）|最大回撤',sensitivity.map(r=>`<tr class="${r.windowDays===historyWindow && r.percentile===30?'selected':''}">
+      <td>${r.windowDays.toLocaleString('en-US')} 日</td><td>${r.percentile}%</td><td>${num(r.cap)}</td><td>${r.buys}</td><td>${pct(r.exposure,false)}</td><td>${cash(r.value)}</td><td>${pct(r.drawdown,false)}</td></tr>`),'sensitivity')}
+    ${evidence(rolling)}`;
 }
 function planCard(){
   const s=signals.get(date);
@@ -1051,10 +1217,10 @@ function planCard(){
         <div class="plan-head"><h2>创业板 ETF 定投</h2><b class="flag">${status}</b><small>${caption} · ${s.date}</small></div>
         <p>${description}</p><small>${reason}</small>
       </div>
-      <div class="cap-picker">买入上限
-        <div class="switch" role="group" aria-label="创业板指买入上限">
-          ${entryCaps.map(c=>`<button data-cap="${c}" aria-pressed="${c===cap}">${c.toLocaleString('en-US')} 点</button>`).join('')}
-        </div>
+      <div class="price-zone">${s.distribution?`
+        <span>低位参考区 · 前 ${s.distribution.days.toLocaleString('en-US')} 日</span>
+        <b>${num(s.distribution.p20)} – ${num(s.distribution.p30)} 点</b>
+        <span>收盘分位 ${pct(s.distribution.rank,false)}</span>`:'低位参考区 · 样本不足'}
       </div>
       <div class="plan-stats">
         ${[['10 日均线',num(s.ma10)],['250 日均线',num(s.ma250)],['偏离 250 日均线',pct(s.deviation)],['距 250 日收盘高点',pct(s.drawdown)]].map(([k,v])=>`<div>${k}<b>${v}</b></div>`).join('')}
@@ -1117,6 +1283,7 @@ function market() {
           <button data-mode="candle" aria-pressed="${mode==='candle'}">K 线</button><button data-mode="line" aria-pressed="${mode==='line'}">收盘线</button>
         </div>
         <label><input type="checkbox" id="ma" ${showMA?'checked':''}> 均线</label>
+        <label class="zone-toggle"><input type="checkbox" id="zone" ${showZone?'checked':''}> 低位区</label>
         ${showMA?`<div class="legend"><div class="ma5">MA5 <b>${num(last.ma5)}</b></div><div class="ma10">MA10 <b>${num(last.ma10)}</b></div></div>`:''}
       </div>
       <div class="plot" tabindex="0" role="group" aria-label="创业板指${periods[freq]}线和成交量，左右拖动或按方向键逐期查看"></div>
@@ -1145,36 +1312,37 @@ function market() {
     </section>`;
   const key=date+'-'+freq;
   const replay=$('.state-replay');
-  const quotes=rows.map(r=>({...r,short:short(r),replay:periodReplay(r,signals,stale?latest:null)}));
+  const quotes=rows.map(r=>({...r,short:short(r),zone:signals.get(r.date).distribution,replay:periodReplay(r,signals,stale?latest:null)}));
   observer=plot(quotes,mode,showMA,freq,offsets.get(key),x=>offsets.set(key,x),
-    (row,focused)=>{replay.innerHTML=stateReplay(row,focused);});
+    (row,focused)=>{replay.innerHTML=stateReplay(row,focused);},showZone);
   const details=$('.plan details');
   const updateComparison=()=>{
     const results=$('#comparison');
     results.innerHTML=comparison();
-    const scroller=results.querySelector('.scroll');
-    if(scroller)enableTableDrag(scroller);
+    results.querySelectorAll('.scroll').forEach(enableTableDrag);
   };
-  details.ontoggle=()=>{if(details.open)updateComparison();};
+  details.ontoggle=()=>{if(details.open && details.isConnected && !$('#comparison').hasChildNodes())updateComparison();};
   if(keepOpen)details.open=true;
   $('#lookback').onchange=e=>{lookback=Number(e.target.value);updateComparison();};
+  $('#zone').onchange=e=>{showZone=e.target.checked;render();};
   $('#ma').onchange=e=>{showMA=e.target.checked;render();};
   $('#download').onclick=()=>csv(rows);
 }
 function csv(rows) {
-  const header=['创业板指399006周期','前收盘日','首个交易日','截止日','交易日数','周期状态','前收盘','开盘','最高','最高日期','最低','最低日期','收盘','涨跌点数','涨跌幅(%)','振幅(%)','MA5','MA10','成交量(手)','日均成交量(手)','截止日定投参考','计划投入比例(%)','当日操作','状态起始日','连续达标日数','买入上限(点)','10日均线','250日均线','收盘达标上限(点)','跟踪清仓线(点)'];
+  const header=['创业板指399006周期','前收盘日','首个交易日','截止日','交易日数','周期状态','前收盘','开盘','最高','最高日期','最低','最低日期','收盘','涨跌点数','涨跌幅(%)','振幅(%)','MA5','MA10','成交量(手)','日均成交量(手)','截止日定投参考','计划投入比例(%)','当日操作','状态起始日','连续达标日数','买入上限P30(点)','10日均线','250日均线','收盘达标上限(点)','跟踪清仓线(点)','低位区下沿P20(点)','收盘分位(%)','历史样本日数'];
   const cells=rows.map(r=>{
     const signal=signals.get(r.date);
     return [r.label,r.base,r.from,r.date,r.days,r.inaugural?'发布首期':r.partial?'未完结':'完整',r.previous,r.open,r.high,r.highDate,r.low,r.lowDate,r.close,
       r.change,(r.rate*100).toFixed(6),(r.amplitude*100).toFixed(6),r.ma5?.toFixed(2)??'',r.ma10?.toFixed(2)??'',r.volume,r.dailyVolume.toFixed(2),
       signal.label,signal.fraction==null?'':signal.fraction*100,signal.operation,signal.since,
       signal.state==='waiting'?'':signal.confirmation,signal.cap,signal.ma10?.toFixed(2)??'',signal.ma250?.toFixed(2)??'',
-      signal.buyCeiling??'',signal.exitLevel??''];
+      signal.buyCeiling??'',signal.exitLevel??'',signal.distribution?.p20??'',
+      signal.distribution?(signal.distribution.rank*100).toFixed(4):'',signal.distribution?.days??''];
   });
   const blob=new Blob(['\ufeff'+[header,...cells].map(r=>r.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
   const link=document.createElement('a');
   link.href=URL.createObjectURL(blob);
-  link.download='399006-'+freq+'-'+date+'-'+cap+'.csv';
+  link.download='399006-'+freq+'-'+date+'.csv';
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),2000);
 }
@@ -1226,7 +1394,7 @@ function method(){
     <p>量柱对应 399006 行情中的成交量，单位为手。周、月、年成交量按期内各交易日加总。日均成交量等于总量除以实际交易日数，未完结期只统计到所选日期。移动鼠标或点按量柱可查看精确手数，CSV 也保留原始手数。</p>
     <p>部分早期月份的东方财富和深交所成交量有差异，历史数据统一按东方财富日线汇总。跨年比较时请留意这一差异。</p>
     <h2>创业板 ETF 定投参考</h2>
-    <p>定投使用的 10 日和 250 日均线分别取截至所选收盘日最近 10、250 个交易日收盘的算术平均。偏离幅度为收盘点位除以 250 日均线再减 1。距高点的幅度用最近 250 个交易日的最高收盘计算，作为高位减仓的判断条件之一。清仓依据高位跟踪开始后的最高收盘计算。样本不足 250 日时不生成信号。判断使用未四舍五入的数值。</p>
+    <p>定投使用的 10 日和 250 日均线分别取截至所选收盘日最近 10、250 个交易日收盘的算术平均。偏离幅度为收盘点位除以 250 日均线再减 1。距高点的幅度用最近 250 个交易日的最高收盘计算，作为高位减仓的判断条件之一。清仓依据高位跟踪开始后的最高收盘计算。此前不足 250 个交易日时不生成信号。绿色阴影取各期截止日当时可见的低位参考区。判断使用未四舍五入的数值。</p>
     ${rules()}
     <h2>连续涨跌与波段</h2>
     <p>周五、自然月末、年末前的最后一期暂标未完结。遇末日休市，在下一期出现时确认。图表和均线包括暂未完结期，涨跌分布、连续期数只用完整期。持平会中断连涨或连跌。平均涨跌幅为各期算术平均。</p>
@@ -1252,14 +1420,14 @@ function render() {
   views=study(data,date);
   $$('nav a').forEach(a=>a.hash==='#'+page?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   const i=days.indexOf(date);
-  if(signals?.size!==i+1 || signals.get(date)?.cap!==cap)signals=contributionHistory(data,date,cap);
+  if(signals?.size!==i+1)signals=contributionHistory(data,date);
   $('#date').value=date;
   $('#next').disabled=i===days.length-1;
   $('#previous').disabled=!i;
   $('#reset').hidden=date===latest;
   const url=new URL(location.href);
   url.search='';
-  if (cap!==defaultCap) url.searchParams.set('cap',cap);
+  if (!showZone) url.searchParams.set('zone','0');
   if (date!==latest) url.searchParams.set('date',date);
   if (freq!=='month') url.searchParams.set('freq',freq);
   if (mode!=='candle') url.searchParams.set('chart',mode);
@@ -1286,7 +1454,6 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('button');
   if (!b) return;
   if (b.dataset.freq) freq=b.dataset.freq;
-  else if (b.dataset.cap) cap=Number(b.dataset.cap);
   else if (b.dataset.mode) mode=b.dataset.mode;
   else if (b.dataset.date) {date=b.dataset.date;window.scrollTo(0,0);}
   else return;

@@ -33,7 +33,7 @@ export function timeline(quotes,freq) {
   return gap.concat(quotes);
 }
 
-export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{},onPeriod=()=>{}) {
+export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{},onPeriod=()=>{},showZone=false) {
   const rows=timeline(quotes,freq),gap=rows.length-quotes.length;
   const el=document.querySelector('.plot'),nav=document.querySelector('.navigator');
   const slider=nav.querySelector('.pan'),range=nav.querySelector('.shown');
@@ -58,6 +58,8 @@ export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{},onPeriod=
     if(mode==='line')keys.unshift('close');
     // Keep the same y-axis while the time axis moves.
     const values=quotes.flatMap(r=>[r.high,r.low,...keys.map(k=>r[k])]).filter(v=>v!=null);
+    const zone=showZone?quotes.flatMap((r,i)=>r.zone?[{x:quoteX(i),...r.zone}]:[]):[];
+    for(const b of zone)values.push(b.p20,b.p30);
     const low=Math.min(...values),high=Math.max(...values);
     const target=(high-low||10)/5;
     const magnitude=10**Math.floor(Math.log10(target));
@@ -92,6 +94,14 @@ export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{},onPeriod=
       const height=barHeight(r);
       svg+=`<rect class="volume-bar" x="${quoteX(i)-body/2}" y="${volumeBottom-height}" width="${body}" height="${height}" fill="${candleColor(r)}" rx=".7"/>`;
     });
+    if(zone.length){
+      // Only draw dates with a known historical distribution. A step at the
+      // candle boundary keeps the next close out of the preceding interval.
+      const edge=key=>zone.map(b=>`${b.x-step/2},${y(b[key])} ${b.x+step/2},${y(b[key])}`).join(' ');
+      const upper=edge('p30'),lower=edge('p20').split(' ').reverse().join(' ');
+      svg+=`<polygon class="low-zone" fill="#10927e" fill-opacity=".12" points="${upper} ${lower}"/>
+        <path d="M${upper}" fill="none" stroke="#148272" stroke-width="1.2" stroke-dasharray="4 3"/>`;
+    }
     if(mode==='candle'){
       quotes.forEach((r,i)=>{
         const xx=quoteX(i),color=candleColor(r);
@@ -198,7 +208,7 @@ export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{},onPeriod=
         focus.innerHTML+=`<circle cx="${xx}" cy="${y(r.close)}" r="4" fill="#3568ec" stroke="white" stroke-width="1.6"/>`;
         tip.innerHTML=`<b>${r.label}${r.inaugural?' · 发布首期':r.partial?' · 未完结':''}</b>`+
         (r.days>1?`<div>${r.from} 至 ${r.date}</div>`:'')+
-        [['状态复盘',r.replay.label],['开盘',num(r.open)],['最高',num(r.high)],['最低',num(r.low)],['收盘',num(r.close)],
+        [['状态复盘',r.replay.label],...(r.zone?[['低位上沿',num(r.zone.p30)],['收盘分位',pct(r.zone.rank,false)]]:[]),['开盘',num(r.open)],['最高',num(r.high)],['最低',num(r.low)],['收盘',num(r.close)],
          ['涨跌',delta(r.change)+' / '+pct(r.rate)],['振幅',pct(r.amplitude,false)],
          ['成交量',r.volume.toLocaleString('en-US')+' 手'],
          ...(freq==='day'?[]:[['日均成交量',volumeText(r.dailyVolume)]]),
