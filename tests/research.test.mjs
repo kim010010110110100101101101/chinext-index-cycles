@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {validate,toBars,exchangeBars,endOfDay,sseTarget,mergeBars} from '../scripts/feeds.mjs';
+import {validate,toBars,exchangeBars,endOfDay,sseTarget,mergeBars,coversSessions} from '../scripts/feeds.mjs';
 import {aggregate,study,bucket,shiftMonth,runs,swings} from '../docs/assets/research.js';
 
 const archive=JSON.parse(fs.readFileSync('data/source/daily.json','utf8'));
@@ -39,6 +39,18 @@ test('secondary quotes only add new dates and cannot hide gaps',()=>{
   bars.delete(sessions[2]);
   assert.throws(()=>mergeBars(old,sessions,bars,false));
 });
+test('offline reuse requires the complete calendar tail without gaps or newer sessions',()=>{
+  const old={rows:archive.rows.slice(0,5)};
+  const sessions=old.rows.slice(1).map(r=>r[0]);
+  assert.ok(coversSessions(old,sessions));
+  assert.ok(coversSessions(old,sessions.slice(-2)));
+  assert.ok(!coversSessions(old,[sessions[0],sessions[2],sessions[3]]));
+  assert.ok(!coversSessions(old,[...sessions,archive.rows[5][0]]));
+  assert.ok(!coversSessions(old,sessions.slice(0,-1)));
+  assert.ok(!coversSessions(null,sessions));
+  assert.ok(!coversSessions(old,[]));
+});
+
 test('China cutoff excludes intraday quotes and handles long closures',()=>{
   assert.equal(endOfDay(new Date('2026-02-01T11:59:59Z')),'2026-01-31');
   assert.equal(endOfDay(new Date('2026-02-01T12:00:00Z')),'2026-02-01');

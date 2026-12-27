@@ -1,6 +1,9 @@
 import fs from 'node:fs';
-import {firstSession,code,calendar,east,szseBars,validate,mergeBars} from './feeds.mjs';
+import {setDefaultAutoSelectFamilyAttemptTimeout} from 'node:net';
+import {firstSession,code,calendar,east,szseBars,validate,mergeBars,FeedUnavailable,coversSessions} from './feeds.mjs';
 
+// Allow a remote runner time to connect before Node tries the next address.
+setDefaultAutoSelectFamilyAttemptTimeout(3000);
 const path='data/source/daily.json';
 const old=fs.existsSync(path)?validate(JSON.parse(fs.readFileSync(path,'utf8'))):null;
 const from=old?.rows.at(-25)?.[0]??firstSession;
@@ -14,7 +17,17 @@ try {
 } catch (err) {
   console.warn('切换备用日线',err.message);
   source='深交所';
-  current=mergeBars(old,sessions,await szseBars(from,until),true);
+  try {
+    current=mergeBars(old,sessions,await szseBars(from,until),true);
+  } catch (backupError) {
+    if (!(err instanceof FeedUnavailable && backupError instanceof FeedUnavailable && coversSessions(old,sessions))) {
+      throw backupError;
+    }
+    const message=`两处行情源连接失败，${name}交易日历与归档完全一致，沿用截至 ${until} 的已验证行情。`;
+    console.warn(message);
+    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,message+'\n');
+    process.exit(0);
+  }
 }
 const status={asOf:until,calendar:name,source};
 const summary='创业板指 '+code+' · '+until+' 收盘 '+current.rows.at(-1)[4].toFixed(2)+' 点 · 成交量 '+current.rows.at(-1)[5]+' 手 · '+(current.rows.length-1)+' 个交易日 · '+source+' · '+name;

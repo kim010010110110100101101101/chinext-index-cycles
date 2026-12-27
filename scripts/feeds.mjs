@@ -1,3 +1,4 @@
+export class FeedUnavailable extends Error {}
 export const code = '399006';
 // SZSE 399006 uses a base value, not an OHLC trading session.
 export const baseRow = ['2010-05-31',null,null,null,1000,null];
@@ -20,7 +21,7 @@ async function read(url, referer, attempts=2) {
       if (i+1 < attempts) await new Promise(r=>setTimeout(r,1200));
     }
   }
-  throw last;
+  throw new FeedUnavailable(last.message,{cause:last});
 }
 export function chinaDate(now) {
   return new Date(+now+8*3600000).toISOString();
@@ -156,6 +157,12 @@ export function validate(data) {
     previous=row;
   }
   return data;
+}
+// A network outage on a closed day is safe only when every expected session is archived.
+export function coversSessions(archive,sessions){
+  if(!archive || !sessions.length) return false;
+  const tail=archive.rows.slice(-sessions.length);
+  return sessions.every((date,i)=>tail[i]?.[0]===date);
 }
 export function mergeBars(old,sessions,bars,secondary) {
   const from=sessions[0];
