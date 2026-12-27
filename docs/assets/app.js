@@ -1,8 +1,8 @@
 import {study,periods,swings} from './research.js';
-import {num,delta,pct,spark,plot} from './chart.js';
+import {num,delta,pct,spark,plot,volumeText} from './chart.js';
 
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const data=window.ARCHIVE ?? await (await fetch('./data/archive.json')).json();
+const data=window.ARCHIVE ?? await (await fetch('./data/archive.json',{cache:'no-cache'})).json();
 const days=data.rows.slice(1).map(r=>r[0]),latest=days.at(-1);
 const query=new URLSearchParams(location.search);
 let freq=Object.hasOwn(periods,query.get('freq'))?query.get('freq'):'month';
@@ -20,6 +20,7 @@ const dateLink=d=>`<button class="date-link" data-date="${d}" title="复盘到 $
 const table=(head,rows,cls='')=>`<div class="scroll ${cls}"><table><thead><tr>${head.split('|').map(x=>'<th>'+x+'</th>').join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
 const tabs=()=>`<div class="switch freq" role="group" aria-label="观察周期">${Object.entries(periods).map(([k,v])=>`<button data-freq="${k}" aria-pressed="${freq===k}">${v}</button>`).join('')}</div>`;
 const display=x=>x==null?'—':pct(x,false);
+const volumeCell=v=>`<span title="${Math.round(v).toLocaleString('en-US')} 手">${volumeText(v)}</span>`;
 const summaryPair=(key,val)=>`<div class="row"><span>${key}</span><b>${val}</b></div>`;
 
 function cards(){
@@ -45,6 +46,8 @@ function sidebar(s) {
       ${summaryPair('距区间高点',pct(s.fromHigh))}
       ${summaryPair('较区间低点',pct(s.fromLow))}
       ${summaryPair('高低点差',num(s.range)+' 点')}
+      ${summaryPair('区间成交量',volumeCell(s.volume))}
+      ${summaryPair('日均成交量',volumeCell(s.dailyVolume))}
     </div>
     <div class="aside-footer">
       <div class="row"><b>完整周期</b><small>${s.complete} 期</small></div>
@@ -67,7 +70,7 @@ function market() {
         <label><input type="checkbox" id="ma" ${showMA?'checked':''}> 均线</label>
         ${showMA?`<div class="legend"><div class="ma5">MA5 <b>${num(last.ma5)}</b></div><div class="ma10">MA10 <b>${num(last.ma10)}</b></div></div>`:''}
       </div>
-      <div class="plot" tabindex="0" role="group" aria-label="创业板指${periods[freq]}线，左右拖动或按方向键逐期查看"></div>
+      <div class="plot" tabindex="0" role="group" aria-label="创业板指${periods[freq]}线和成交量，左右拖动或按方向键逐期查看"></div>
       <div class="navigator" hidden>
         <div class="pan-row">
           <button class="earlier" aria-label="向前翻页" title="向前翻页">‹</button>
@@ -83,11 +86,12 @@ function market() {
     <section class="card panel data-table">
       <div class="row"><h2>分期明细 <small>${periods[freq]}线 · ${rows.length} 期</small></h2>
         <button id="download" class="outline"><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 12v5h14v-5"/></svg>导出 CSV</button></div>
-      ${table('周期|截止日|开盘|最高|最低|收盘|涨跌点数|涨跌幅|振幅|交易日数',rows.slice().reverse().map(r=>`<tr>
+      ${table('周期|截止日|开盘|最高|最低|收盘|涨跌点数|涨跌幅|振幅|成交量'+(freq==='day'?'':'|日均成交量')+'|交易日数',rows.slice().reverse().map(r=>`<tr>
         <td>${r.label}${pending(r)}</td><td>${dateLink(r.date)}</td>
         <td>${num(r.open)}</td><td title="${r.highDate}">${num(r.high)}</td><td title="${r.lowDate}">${num(r.low)}</td><td><b>${num(r.close)}</b></td>
         <td class="${tone(r.change)}">${delta(r.change)}</td><td class="${tone(r.change)}">${pct(r.rate)}</td>
-        <td>${display(r.amplitude)}</td><td>${r.days}</td></tr>`),'limit')}
+        <td>${display(r.amplitude)}</td><td>${volumeCell(r.volume)}</td>
+        ${freq==='day'?'':`<td>${volumeCell(r.dailyVolume)}</td>`}<td>${r.days}</td></tr>`),'limit')}
       <p class="note">点击截止日复盘。区间起算点为 ${rows[0].base} 的 ${num(rows[0].previous)} 点。${rows[0].inaugural?'发布首期仅覆盖 2010-06-01 起的实际行情，按发布基点计算涨跌。':''}</p>
     </section>`;
   const key=date+'-'+freq;
@@ -96,9 +100,9 @@ function market() {
   $('#download').onclick=()=>csv(rows);
 }
 function csv(rows) {
-  const header=['创业板指399006周期','前收盘日','首个交易日','截止日','交易日数','周期状态','前收盘','开盘','最高','最高日期','最低','最低日期','收盘','涨跌点数','涨跌幅(%)','振幅(%)','MA5','MA10'];
+  const header=['创业板指399006周期','前收盘日','首个交易日','截止日','交易日数','周期状态','前收盘','开盘','最高','最高日期','最低','最低日期','收盘','涨跌点数','涨跌幅(%)','振幅(%)','MA5','MA10','成交量(手)','日均成交量(手)'];
   const cells=rows.map(r=>[r.label,r.base,r.from,r.date,r.days,r.inaugural?'发布首期':r.partial?'未完结':'完整',r.previous,r.open,r.high,r.highDate,r.low,r.lowDate,r.close,
-    r.change,(r.rate*100).toFixed(6),(r.amplitude*100).toFixed(6),r.ma5?.toFixed(2)??'',r.ma10?.toFixed(2)??'']);
+    r.change,(r.rate*100).toFixed(6),(r.amplitude*100).toFixed(6),r.ma5?.toFixed(2)??'',r.ma10?.toFixed(2)??'',r.volume,r.dailyVolume.toFixed(2)]);
   const blob=new Blob(['\ufeff'+[header,...cells].map(r=>r.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
   const link=document.createElement('a');
   link.href=URL.createObjectURL(blob);
@@ -143,13 +147,16 @@ function research() {
 function method(){
   $('#content').innerHTML=`<section class="card panel prose">
     <h2>创业板指 · 399006</h2>
-    <p>只研究深圳证券交易所创业板指的实际指数点位。最新收盘日 ${latest}，共 ${days.length} 个交易日，基日为 ${data.rows[0][0]}，基点为 1,000 点。本次日线来源为${data.status.source}，交易日核对使用${data.status.calendar}。备选日历指数只用于核对开市日期。</p>
-    <p>数据来自<a href="https://quote.eastmoney.com/zs399006.html">东方财富</a>和<a href="https://gu.qq.com/sz399006/zs">腾讯证券</a>，交易日优先采用<a href="https://www.szse.cn/">深交所</a>日历。每天北京时间 22:13 更新，工作日 09:35 和 12:35 补查。20 时前排除当天行情，缺少交易日或点位异常时保留上一版。<a href="https://github.com/kim010010110110100101101101/chinext-index-cycles/actions">查看运行记录</a></p>
+    <p>只研究深圳证券交易所创业板指的点位与成交量。最新收盘日 ${latest}，共 ${days.length} 个交易日，基日为 ${data.rows[0][0]}，基点为 1,000 点。本次更新的日线来源为${data.status.source}，交易日核对使用${data.status.calendar}。备选日历指数只用于核对开市日期。</p>
+    <p>优先使用<a href="https://quote.eastmoney.com/zs399006.html">东方财富</a>日线，备用来源为<a href="https://www.szse.cn/">深交所</a>近期日线，仅补充新增交易日。交易日优先采用深交所日历。每天北京时间 22:13 更新，工作日 09:35 和 12:35 补查。20 时前排除当天行情，缺少交易日、点位或成交量异常时保留上一版。<a href="https://github.com/kim010010110110100101101101/chinext-index-cycles/actions">查看运行记录</a></p>
     <h2>点位与周期</h2>
-    <p>自 ${days[0]} 起保存每日开盘、最高、最低、收盘。日线看近 3 个月，周线看近 1 年，月线看近 10 年，年线看近 20 年。日线和 ISO 周线按期末日期筛选，保留完整首周。月线取最近 120 个自然月，年线取最近 20 个自然年，均包含当前周期，历史不足时按已有数据展示。年度涨跌以上年最后交易日收盘为基准。按<a href="https://www.szse.cn/api/report/ShowReport/data?SHOWTYPE=JSON&amp;CATALOGID=1812&amp;TABKEY=tab1&amp;txtQueryDate=399006">深交所指数列表</a>，创业板指于 2010-06-01 发布。首年从发布日开始，以基点计算涨跌。发布首年和首周不计入完整周期统计。复盘只使用所选日期及此前的记录，非交易日回退到最近的前一个交易日。</p>
+    <p>自 ${days[0]} 起保存每日开盘、最高、最低、收盘和成交量。日线看近 3 个月，周线看近 1 年，月线看近 10 年，年线看近 20 年。日线和 ISO 周线按期末日期筛选，保留完整首周。月线取最近 120 个自然月，年线取最近 20 个自然年，均包含当前周期，历史不足时按已有数据展示。年度涨跌以上年最后交易日收盘为基准。按<a href="https://www.szse.cn/api/report/ShowReport/data?SHOWTYPE=JSON&amp;CATALOGID=1812&amp;TABKEY=tab1&amp;txtQueryDate=399006">深交所指数列表</a>，创业板指于 2010-06-01 发布。首年从发布日开始，以基点计算涨跌。发布首年和首周不计入完整周期统计。复盘只使用所选日期及此前的记录，非交易日回退到最近的前一个交易日。</p>
     <p>图表默认停在所选日期的末期。数据超过一屏时，可以按住图表左右拖动、在手机上滑动或拖动时间滑条。左右方向键逐期查看，Home 和 End 跳至两端。拖动只改变图上显示的时间，区间统计和导出保留全部所选周期。</p>
     <p>各期取第一天开盘、最后一天收盘和期内盘中最高最低点。遇相同极值记录最后出现日。涨跌点数为期末收盘减上期收盘，涨跌幅再除以上期收盘。振幅为最高与最低点之差除以上期收盘。区间位置为（当前收盘 − 区间最低）÷（区间最高 − 区间最低），并非历史分位数。</p>
-    <p>K 线红色表示收盘高于开盘，绿色表示低于开盘。卡片与明细用红绿表示与前收盘相比的涨跌，颜色可能与 K 线不同。蓝色虚线标示最新收盘。MA5、MA10 为最近 5、10 期收盘的算术平均，随周期切换，历史不足时留空。</p>
+    <p>K 线和成交量柱的红色表示收盘高于开盘，绿色表示低于开盘。卡片与明细用红绿表示与前收盘相比的涨跌，颜色可能与 K 线不同。蓝色虚线标示最新收盘。MA5、MA10 为最近 5、10 期收盘的算术平均，随周期切换，历史不足时留空。</p>
+    <h2>成交量</h2>
+    <p>量柱对应 399006 行情中的成交量，单位为手。周、月、年成交量按期内各交易日加总。日均成交量等于总量除以实际交易日数，未完结期只统计到所选日期。移动鼠标或点按量柱可查看精确手数，CSV 也保留原始手数。</p>
+    <p>部分早期月份的东方财富和深交所成交量有差异，历史数据统一按东方财富日线汇总。跨年比较时请留意这一差异。</p>
     <h2>连续涨跌与波段</h2>
     <p>周五、自然月末、年末前的最后一期暂标未完结。遇末日休市，在下一期出现时确认。图表和均线包括暂未完结期，涨跌分布、连续期数只用完整期。持平会中断连涨或连跌。平均涨跌幅为各期算术平均。</p>
     <p>波段用全部可用日收盘识别，与图表窗口独立。从起点跟踪最高及最低收盘。首次反向波动达到阈值时确认一个起始极值，此后交替跟踪新高或新低，直到反向幅度达标才确认上一个极值，同价取最近一天。交易日间隔不含起点日。未确认的末段展示至所选日的净变化，确认前的首段不统计。</p>

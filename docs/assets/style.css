@@ -58,8 +58,19 @@ section.panel+section.panel,.main-grid+.data-table {margin-top:18px}
 .sub {margin-top:5px;font-size:12px;line-height:1.65}
 .legend {gap:26px;margin:18px 0 12px;flex-wrap:wrap;font-size:13px}
 .legend b {margin-left:10px;font-size:16px;font-weight:650}
-.plot {height:345px;position:relative;display:flex;min-width:0;user-select:none;-webkit-user-select:none}
+.plot {height:442px;position:relative;display:flex;min-width:0;user-select:none;-webkit-user-select:none}
 .fixed-axis {flex:none}
+.plot .focus {pointer-events:none}
+.volume-bar {opacity:.72}
+.volume-bar.active {opacity:1}
+.volume-key {position:absolute;background:white;left:0;right:0;display:flex;align-items:center;gap:20px;pointer-events:none;color:var(--muted);font-size:12px;line-height:20px;white-space:nowrap}
+.volume-key b {margin-left:3px;font-weight:600;color:var(--ink)}
+.volume-key time {margin-left:auto}
+@media(max-width:560px) {
+  .volume-key {gap:9px;font-size:11px}
+  .volume-key b {margin-left:0}
+  .plot .tip {min-width:182px;padding:7px 9px;line-height:1.6}
+}
 .viewport {min-width:0;flex:1;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none}
 .viewport::-webkit-scrollbar {display:none}
 .viewport.movable {cursor:grab}
@@ -78,7 +89,7 @@ section.panel+section.panel,.main-grid+.data-table {margin-top:18px}
 @media(max-width:480px) { .pan-info {font-size:11px} .drag-help {display:none} .scroll {overscroll-behavior-x:contain} }
 .plot svg {display:block}
 .plot text {font:12px "Segoe UI","Microsoft YaHei",sans-serif;fill:#75839a}
-.tip {background:#fffffff7;border:1px solid #e0e7f1;padding:11px 14px;border-radius:9px;box-shadow:0 4px 20px #2334511a;position:absolute;top:9px;pointer-events:none;min-width:205px;font-size:12px;line-height:1.9}
+.tip {background:#fffffff7;border:1px solid #e0e7f1;padding:11px 14px;border-radius:9px;box-shadow:0 4px 20px #2334511a;position:absolute;top:9px;pointer-events:none;min-width:205px;font-size:12px;line-height:1.8}
 .tip div {display:flex;align-items:center;gap:5px}
 .tip strong {margin-left:auto}
 .tip hr {border:0;border-top:1px solid var(--border)}
@@ -206,7 +217,7 @@ input[type=checkbox] {accent-color:#3269e6;margin:0;width:15px;height:15px}
   .options {gap:10px 15px}
   .legend {gap:13px;font-size:12px}
   .legend b {font-size:12px}
-  .plot {height:298px}
+  .plot {height:388px}
   .plot text {font-size:10px}
   .ohlc {font-size:12px;gap:5px}
   .ohlc span:first-child {display:none}

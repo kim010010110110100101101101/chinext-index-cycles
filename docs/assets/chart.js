@@ -1,5 +1,6 @@
 const format=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 export const num=v=>v==null?'—':format.format(v);
+export const volumeText=v=>v>=1e8?num(v/1e8)+' 亿手':v>=1e4?num(v/1e4)+' 万手':Math.round(v).toLocaleString('en-US')+' 手';
 export const delta=v=>(v>0?'+':'')+num(v);
 export const pct=(v,signed=true)=>v==null?'—':(signed && v>0?'+':'')+(v*100).toFixed(2)+'%';
 const colors={close:'#3169dc',ma5:'#de9021',ma10:'#865ac8'};
@@ -29,7 +30,13 @@ export function plot(rows,mode,showMA,freq,initial=1,remember=()=>{}) {
     const w=el.clientWidth,h=el.clientHeight;
     if(!w || !h || !n || lastSize===w+'x'+h) return;
     lastSize=w+'x'+h;
-    const compact=w<500,left=compact?44:58,top=12,bottom=h-30,view=w-left;
+    const compact=w<500,left=compact?44:58,top=12,view=w-left;
+    const volumeBottom=h-30,volumeHeight=compact?62:80;
+    const volumeTop=volumeBottom-volumeHeight,bottom=volumeTop-38;
+    const peakVolume=Math.max(...rows.map(r=>r.volume));
+    const scale=10**Math.floor(Math.log10(peakVolume));
+    const ceiling=Math.ceil(peakVolume/scale*2)*scale/2;
+    const barHeight=r=>Math.max(1,volumeHeight*r.volume/ceiling);
     const {width,step,travel}=geometry(view,n,freq);
     const x=i=>(i+.5)*step;
     const keys=showMA?['ma5','ma10']:[];
@@ -58,12 +65,23 @@ export function plot(rows,mode,showMA,freq,initial=1,remember=()=>{}) {
       const j=labels===1?0:Math.round(i*(n-1)/(labels-1));
       svg+=text(clamp(x(j),inset,width-inset),h-6,rows[j].short,'middle');
     }
+    const body=Math.min(32,Math.max(2,step*.62));
+    // Price and volume share one scroll position, one timeline and one cursor.
+    for(const f of [0,.5,1]){
+      const yTick=volumeBottom-f*volumeHeight,v=ceiling*f;
+      const label=v>=1e8?v/1e8+'亿':v>=1e4?v/1e4+'万':v;
+      axis+=text(left-8,yTick+4,label);
+      svg+=line(0,yTick,width,yTick,'#e1e8f2',f?'4 4':'');
+    }
+    rows.forEach((r,i)=>{
+      const height=barHeight(r);
+      svg+=`<rect class="volume-bar" x="${x(i)-body/2}" y="${volumeBottom-height}" width="${body}" height="${height}" fill="${candleColor(r)}" rx=".7"/>`;
+    });
     if(mode==='candle'){
-      const body=Math.min(32,Math.max(2,step*.62));
       rows.forEach((r,i)=>{
         const xx=x(i),color=candleColor(r);
         svg+=line(xx,y(r.high),xx,y(r.low),color);
-        svg+=`<rect x="${xx-body/2}" y="${y(Math.max(r.open,r.close))}" width="${body}" height="${Math.max(1.4,Math.abs(y(r.close)-y(r.open)))}" fill="${color}" rx=".7"/>`;
+        svg+=`<rect class="candle" x="${xx-body/2}" y="${y(Math.max(r.open,r.close))}" width="${body}" height="${Math.max(1.4,Math.abs(y(r.close)-y(r.open)))}" fill="${color}" rx=".7"/>`;
       });
     }
     for(const key of keys){
@@ -77,8 +95,22 @@ export function plot(rows,mode,showMA,freq,initial=1,remember=()=>{}) {
     svg+=line(0,yy,width,yy,'#799ae8','3 4');
     el.innerHTML=`<svg class="fixed-axis" width="${left}" height="${h}" aria-hidden="true">${axis}</svg>
       <div class="viewport" tabindex="-1"><svg width="${width}" height="${h}" aria-hidden="true">${svg}<g class="focus"></g></svg></div>
-      <div class="tip" hidden></div>`;
+      <div class="volume-key" style="top:${bottom+9}px"></div>
+      <div class="tip" role="status" hidden></div>`;
     const scroller=el.querySelector('.viewport'),focus=el.querySelector('.focus'),tip=el.querySelector('.tip');
+    const key=el.querySelector('.volume-key'),bars=scroller.querySelectorAll('.volume-bar');
+    let activeBar,volumeIndex;
+    function showVolume(i,highlight=false){
+      if(volumeIndex===i && Boolean(activeBar)===highlight)return;
+      volumeIndex=i;
+      const r=rows[i];
+      activeBar?.classList.remove('active');
+      activeBar=highlight?bars[i]:null;
+      activeBar?.classList.add('active');
+      key.innerHTML=`<span>成交量 <b>${volumeText(r.volume)}</b></span>`+
+        (freq==='day'?'':`<span>日均 <b>${volumeText(r.dailyVolume)}</b></span>`)+
+        `<time>${r.label}</time>`;
+    }
     const ticks=[...scroller.querySelectorAll('text')].map(node=>({node,x:+node.getAttribute('x')}));
     let index=n-1,drag=null,tipScroll=0;
     nav.hidden=!travel;
@@ -89,9 +121,13 @@ export function plot(rows,mode,showMA,freq,initial=1,remember=()=>{}) {
       clamp(Math.floor(scroller.scrollLeft/step+.5),0,n-1),
       clamp(Math.ceil((scroller.scrollLeft+view)/step-.5)-1,0,n-1)
     ];
-    function hide(){tip.hidden=true;focus.innerHTML='';}
+    function hide(){
+      tip.hidden=true;
+      focus.innerHTML='';
+      showVolume(bounds()[1]);
+    }
     function sync(){
-      if(!travel)return;
+      if(!travel){showVolume(n-1);return;}
       const pos=clamp(scroller.scrollLeft,0,travel);
       for(const t of ticks){
         t.node.style.visibility=t.x-pos<inset-1 || t.x-pos>view-inset+1?'hidden':'visible';
@@ -104,7 +140,8 @@ export function plot(rows,mode,showMA,freq,initial=1,remember=()=>{}) {
       const [a,b]=bounds();
       range.textContent=rows[a].label+' — '+rows[b].label;
       slider.setAttribute('aria-valuetext',range.textContent);
-      if(!tip.hidden && scroller.scrollLeft!==tipScroll)hide();
+      if(tip.hidden)showVolume(b);
+      else if(scroller.scrollLeft!==tipScroll)hide();
     }
     function seek(offset){
       scroller.scrollLeft=clamp(offset,0,travel);
@@ -117,14 +154,18 @@ export function plot(rows,mode,showMA,freq,initial=1,remember=()=>{}) {
     end.onclick=()=>seek(travel);
     slider.oninput=()=>seek(Number(slider.value));
     function show(i){
+      if(!tip.hidden && index===i && tipScroll===scroller.scrollLeft)return;
       index=clamp(i,0,n-1);
       const r=rows[index],xx=x(index);
       tipScroll=scroller.scrollLeft;
-      focus.innerHTML=line(xx,top,xx,bottom,'#7990b2','4 3')+`<circle cx="${xx}" cy="${y(r.close)}" r="4" fill="#3568ec" stroke="white" stroke-width="1.6"/>`;
+      showVolume(index,true);
+      focus.innerHTML=line(xx,top,xx,volumeBottom,'#7990b2','4 3')+`<circle cx="${xx}" cy="${y(r.close)}" r="4" fill="#3568ec" stroke="white" stroke-width="1.6"/>`;
       tip.innerHTML=`<b>${r.label}${r.inaugural?' · 发布首期':r.partial?' · 未完结':''}</b>`+
         (r.days>1?`<div>${r.from} 至 ${r.date}</div>`:'')+
         [['开盘',num(r.open)],['最高',num(r.high)],['最低',num(r.low)],['收盘',num(r.close)],
          ['涨跌',delta(r.change)+' / '+pct(r.rate)],['振幅',pct(r.amplitude,false)],
+         ['成交量',r.volume.toLocaleString('en-US')+' 手'],
+         ...(freq==='day'?[]:[['日均成交量',volumeText(r.dailyVolume)]]),
          ...(showMA?[['MA5',num(r.ma5)],['MA10',num(r.ma10)]]:[])].map(([name,v])=>`<div>${name}<strong>${v}</strong></div>`).join('');
       tip.hidden=false;
       const local=left+xx-tipScroll;

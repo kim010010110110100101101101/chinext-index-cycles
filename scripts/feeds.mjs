@@ -1,6 +1,6 @@
 export const code = '399006';
 // SZSE 399006 uses a base value, not an OHLC trading session.
-export const baseRow = ['2010-05-31',null,null,null,1000];
+export const baseRow = ['2010-05-31',null,null,null,1000,null];
 export const firstSession = '2010-06-01';
 const symbol = code => (code.startsWith('3') ? 'sz' : 'sh') + code;
 const browser = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36';
@@ -29,29 +29,42 @@ export function endOfDay(now) {
   const iso = chinaDate(now);
   return (+iso.slice(11,13) >= 20 ? iso : chinaDate(new Date(+now-86400000))).slice(0,10);
 }
-export function toBars(rows, code, from, until) {
+export function toBars(rows, instrument, from, until) {
   const result = new Map();
-  for (const [date,open,close,high,low] of rows) {
+  for (const [date,open,close,high,low,volume] of rows) {
     if (date < from || date > until) continue;
     const bar = [open, high, low, close].map(x=>Number(Number(x).toFixed(2)));
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !validBar(bar) || result.has(date))
-      throw Error('无效或重复行情 '+code+' '+date);
+    // Calendar-only series are never used to populate the index archive.
+    if (instrument===code) bar.push(Number(volume));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !validBar(bar,instrument===code) || result.has(date))
+      throw Error('无效或重复行情 '+instrument+' '+date);
     result.set(date, bar);
   }
-  if (!result.size) throw Error('无行情 '+code);
+  if (!result.size) throw Error('无行情 '+instrument);
   return result;
 }
 export async function east(code, from, until) {
   const args = new URLSearchParams({
     secid:(symbol(code).startsWith('sh')?'1.':'0.')+code,
-    fields1:'f1,f2,f3,f4,f5,f6', fields2:'f51,f52,f53,f54,f55', klt:101, fqt:0,
+    fields1:'f1,f2,f3,f4,f5,f6', fields2:'f51,f52,f53,f54,f55,f56', klt:101, fqt:0,
     beg:from.replaceAll('-',''), end:until.replaceAll('-',''), lmt:1000000
   });
   const {data} = JSON.parse(await read('https://push2his.eastmoney.com/api/qt/stock/kline/get?'+args,'https://quote.eastmoney.com/'));
   if (data?.code !== code || !data.klines?.length) throw Error('东方财富无行情 '+code);
   return toBars(data.klines.map(s=>s.split(',')),code,from,until);
 }
-export async function tencent(code, from, until) {
+// The SZSE market feed has a different column order. Its daily volume is in lots.
+export function exchangeBars(json,from,until) {
+  const data=json?.data;
+  if(data?.code!==code || !Array.isArray(data.picupdata)) throw Error('深交所日线不可用');
+  return toBars(data.picupdata.map(([date,open,close,low,high,,,volume])=>
+    [date,open,close,high,low,volume]),code,from,until);
+}
+export async function szseBars(from,until) {
+  const url='https://www.szse.cn/api/market/ssjjhq/getHistoryData?marketId=1&cycleType=32&code='+code;
+  return exchangeBars(JSON.parse(await read(url,'https://www.szse.cn/')),from,until);
+}
+async function tencent(code, from, until) {
   const key = symbol(code), rows = [];
   for (let y=+from.slice(0,4);y<=+until.slice(0,4);y++) {
     const a = [from,y+'-01-01'].sort()[1], b = [until,y+'-12-31'].sort()[0];
@@ -125,20 +138,21 @@ export async function calendar(now, from) {
   return {sessions,name};
 }
 
-function validBar(values) {
-  const [open,high,low,close]=values;
-  return values.length===4 && values.every(x=>Number.isFinite(x) && x>0) &&
+function validBar(values,withVolume=true) {
+  const [open,high,low,close,volume]=values;
+  return values.length===(withVolume?5:4) && (!withVolume || Number.isSafeInteger(volume)) &&
+    values.every(x=>Number.isFinite(x) && x>0) &&
     high>=Math.max(open,close) && low<=Math.min(open,close);
 }
 export function validate(data) {
-  if (data.code!==code || data.rows[0]?.length!==5 || baseRow.some((v,i)=>data.rows[0][i]!==v) || data.rows[1]?.[0]!==firstSession)
+  if (data.code!==code || data.rows[0]?.length!==baseRow.length || baseRow.some((v,i)=>data.rows[0][i]!==v) || data.rows[1]?.[0]!==firstSession)
     throw Error('指数代码、基准日或起始日不一致');
   let previous=data.rows[0];
   for (const row of data.rows.slice(1)) {
     const [date,...values]=row;
     if (!/^\d{4}-\d\d-\d\d$/.test(date) || new Date(date).toISOString().slice(0,10)!==date ||
         [0,6].includes(new Date(date).getUTCDay()) || (previous && previous[0]>=date)) throw Error('交易日异常 '+date);
-    if (!validBar(values) || (previous && Math.abs(row[4]/previous[4]-1)>.22)) throw Error('点位异常 '+date);
+    if (!validBar(values) || (previous && Math.abs(row[4]/previous[4]-1)>.22)) throw Error('点位或成交量异常 '+date);
     previous=row;
   }
   return data;

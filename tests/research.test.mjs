@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {validate,toBars,endOfDay,sseTarget,mergeBars} from '../scripts/feeds.mjs';
+import {validate,toBars,exchangeBars,endOfDay,sseTarget,mergeBars} from '../scripts/feeds.mjs';
 import {aggregate,study,bucket,shiftMonth,runs,swings} from '../docs/assets/research.js';
 
 const archive=JSON.parse(fs.readFileSync('data/source/daily.json','utf8'));
@@ -9,23 +9,23 @@ const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,a+' != '+b);
 const sample='2026-12-25';
 const views=study(archive,sample);
 
-test('archive has a single instrument with dated OHLC bars',()=>{
+test('archive has a single instrument with dated OHLCV bars',()=>{
   validate(archive);
   assert.deepEqual(Object.keys(archive).sort(),['code','rows']);
   assert.equal(archive.code,'399006');
   const history=archive.rows.filter(([d])=>d<=sample);
   assert.equal(history.length,4026);
-  assert.deepEqual(history.at(-1),[sample,2226.02,2250.14,2189.33,2189.33]);
+  assert.deepEqual(history.at(-1),[sample,2226.02,2250.14,2189.33,2189.33,155396267]);
   const copy=structuredClone(archive);
   copy.rows[7][2]=copy.rows[7][3]-1;
   assert.throws(()=>validate(copy));
   copy.rows[7]=copy.rows[6];
   assert.throws(()=>validate(copy));
 });
-test('both feeds publish open, close, high, low in that order',()=>{
-  const raw=[['2026-01-05','3229.930','3294.550','3295.290','3229.930','0']];
+test('Eastmoney quotes normalize OHLC and read volume before turnover',()=>{
+  const raw=[['2026-01-05','3229.930','3294.550','3295.290','3229.930','271932811','658127000000']];
   const parse=rows=>toBars(rows,'399006','2026-01-01',sample);
-  assert.deepEqual(parse(raw).get('2026-01-05'),[3229.93,3295.29,3229.93,3294.55]);
+  assert.deepEqual(parse(raw).get('2026-01-05'),[3229.93,3295.29,3229.93,3294.55,271932811]);
   assert.throws(()=>parse([...raw,...raw]));
   assert.throws(()=>parse([['2026-01-05',100,101,99,95]]));
 });
@@ -63,11 +63,12 @@ test('reference windows keep full boundary groups and exclude partial periods fr
 });
 test('periods use first open, intraday extremes and prior close',()=>{
   const sampleBars=[
-    ['2024-01-31',99,104,97,100],['2024-02-01',102,108,101,103],
-    ['2024-02-02',104,114,95,105],['2024-02-29',103,109,96,106]];
+    ['2024-01-31',99,104,97,100,900],['2024-02-01',102,108,101,103,10],
+    ['2024-02-02',104,114,95,105,20],['2024-02-29',103,109,96,106,30]];
   const [m]=aggregate(sampleBars,'month');
   assert.deepEqual([m.open,m.high,m.low,m.close,m.change,m.days],[102,114,95,106,6,3]);
   assert.equal(m.highDate,'2024-02-02');
+  assert.deepEqual([m.volume,m.dailyVolume],[60,20]);
   near(m.rate,.06);near(m.amplitude,.19);
   assert.deepEqual(Object.values(views).map(v=>v.rows.at(-1).change),[-48.71,-149.06,-352.85,-1013.84]);
   near(views.month.stats.position,(2189.33-1184.91)/(4380.41-1184.91));
@@ -109,7 +110,13 @@ test('published files contain only the single index archive and period statistic
   assert.equal(built.status.asOf,archive.rows.at(-1)[0]);
   const json=JSON.parse(fs.readFileSync('docs/data/periods.json','utf8'));
   assert.deepEqual(fs.readdirSync('docs/data').sort(),['archive.json','periods.json']);
-  for (const f of ['day','week','month','year']) assert.equal(json.views[f].rows.at(-1).date,built.status.asOf);
+  const current=study(archive);
+  for (const f of ['day','week','month','year']){
+    const view=json.views[f];
+    assert.equal(view.rows.at(-1).date,built.status.asOf);
+    assert.deepEqual(view.rows.map(r=>r.volume),current[f].rows.map(r=>r.volume));
+    assert.equal(view.stats.volume,current[f].stats.volume);
+  }
   const file=fs.readFileSync('创业板指点位与周期_展示页.html','utf8');
   assert.ok(file.includes('window.ARCHIVE='));
   assert.doesNotMatch(file,/src="assets\/|href="assets\//);
@@ -139,10 +146,10 @@ test('annual bars use the last close of the previous calendar year and exclude t
   assert.equal(stats.streaks.at(-1).date,'2025-12-31');
 });
 test('the twenty-year window rolls at the first session of the next year, including the current year only once',()=>{
-  const bars=Array.from({length:23},(_,i)=>[String(2005+i)+'-12-31',100,103,99,101]);
+  const bars=Array.from({length:23},(_,i)=>[String(2005+i)+'-12-31',100,103,99,101,700]);
   const twenty=aggregate(bars,'year');
   assert.deepEqual([twenty.length,twenty[0].label,twenty.at(-1).label,twenty.at(-1).partial],[20,'2008','2027',false]);
-  const next=aggregate([...bars,['2028-01-04',102,105,100,104]],'year');
+  const next=aggregate([...bars,['2028-01-04',102,105,100,104,998]],'year');
   assert.deepEqual([next.length,next[0].label,next.at(-1).label,next.at(-1).partial],[20,'2009','2028',true]);
   assert.equal(next.at(-1).change,3);
   const replay=study(archive,'2020-05-06').year;
@@ -154,7 +161,7 @@ test('the twenty-year window rolls at the first session of the next year, includ
 test('publication base has no fabricated trading range and is added once on full refresh',()=>{
   const early=archive.rows.slice(1,4);
   const rebuilt=mergeBars(null,early.map(r=>r[0]),new Map(early.map(([d,...v])=>[d,v])),false);
-  assert.deepEqual(rebuilt.rows[0],['2010-05-31',null,null,null,1000]);
+  assert.deepEqual(rebuilt.rows[0],['2010-05-31',null,null,null,1000,null]);
   const first=study(archive,'2010-06-01');
   assert.equal(first.day.rows[0].change,-26.77);
   assert.equal(first.year.rows[0].open,986.02);
@@ -179,5 +186,52 @@ test('panning width depends on number of bars and available screen space',async(
     const g=geometry(size,n,f);
     assert.ok(g.travel>0);
     near(g.travel+size,g.step*n);
+  }
+});
+
+test('SZSE daily data uses low before high and volume in lots before turnover',()=>{
+  const quote=[sample,'2226.02','2189.33','2189.33','2250.14','-48.71','-2.18',155396267,307385208340];
+  const read=code=>exchangeBars({data:{code,picupdata:[quote]}},sample,sample);
+  assert.deepEqual(read('399006').get(sample),[2226.02,2250.14,2189.33,2189.33,155396267]);
+  assert.throws(()=>read('399001'));
+  assert.deepEqual(toBars([[sample,'2226.02','2189.33','2250.14','2189.33']],'000001',sample,sample).get(sample),
+    [2226.02,2250.14,2189.33,2189.33]);
+});
+
+test('volume must be available and a positive integer for every session',()=>{
+  for(const bad of [undefined,null,'',0,-1,12.3,'unknown',Number.MAX_SAFE_INTEGER+1]){
+    assert.throws(()=>toBars([[sample,100,101,102,99,bad]],'399006',sample,sample));
+    const rows=[archive.rows[0],[...archive.rows[1].slice(0,5),bad]];
+    assert.throws(()=>validate({code:'399006',rows}),/成交量/);
+    assert.throws(()=>aggregate(rows,'year'),/成交量/);
+  }
+});
+
+test('volume and per-session averages match raw lots in every period and window',()=>{
+  assert.deepEqual(Object.values(views).map(v=>v.rows.at(-1).volume),[155396267,787422067,3215187305,51073860800]);
+  assert.equal(views.year.rows[0].volume,223162624);
+  for(const {stats,rows} of Object.values(views)){
+    const daily=archive.rows.filter(r=>r[0]>=stats.from && r[0]<=sample);
+    const sum=bars=>bars.reduce((s,r)=>s+r[5],0);
+    assert.equal(stats.volume,sum(daily));
+    assert.equal(stats.days,daily.length);
+    assert.equal(stats.dailyVolume,sum(daily)/daily.length);
+    for(const r of rows){
+      const sessions=daily.filter(b=>b[0]>=r.from && b[0]<=r.date);
+      assert.equal(r.volume,sum(sessions));
+      assert.equal(r.dailyVolume,r.volume/sessions.length);
+    }
+  }
+});
+
+test('replay counts only actual trading days, including a partial year and excluding the reference close',()=>{
+  for(const [date,lots] of [['2010-06-01',1356285],['2026-01-05',271932811]]){
+    const {year,month}=study(archive,date);
+    for(const v of [year,month]){
+      const r=v.rows.at(-1);
+      assert.equal(r.days,1);
+      assert.equal(r.volume,lots);
+      assert.equal(r.dailyVolume,lots);
+    }
   }
 });

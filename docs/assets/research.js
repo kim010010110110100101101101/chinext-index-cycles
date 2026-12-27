@@ -18,27 +18,30 @@ export function bucket(date, freq) {
   return {label:year+'-W'+String(week).padStart(2,'0'),end:iso(new Date(+th+86400000))};
 }
 
-// Values are index points. Rates are fractions and use the previous close.
+// OHLC uses index points, volume uses lots. Never substitute zero for missing data.
 const points=x=>Number(x.toFixed(2));
 const mean=values=>values.length?values.reduce((a,b)=>a+b,0)/values.length:null;
 export function aggregate(bars,freq) {
   const latest=bars.at(-1)[0];
   const all=[];
   for (let i=1;i<bars.length;i++) {
-    const [date,open,high,low,close]=bars[i];
+    const [date,open,high,low,close,volume]=bars[i];
+    if(!Number.isSafeInteger(volume) || volume<=0) throw Error('缺少有效成交量 '+date);
     const {label,end}=bucket(date,freq);
     if (all.at(-1)?.label!==label) {
-      all.push({label,from:date,end,days:0,base:bars[i-1][0],previous:bars[i-1][4],
+      all.push({label,from:date,end,days:0,volume:0,base:bars[i-1][0],previous:bars[i-1][4],
         open,high,low,highDate:date,lowDate:date});
     }
     const row=all.at(-1);
     row.date=date;
     row.days++;
+    row.volume+=volume;
     row.close=close;
     if (high>=row.high) {row.high=high;row.highDate=date;}
     if (low<=row.low) {row.low=low;row.lowDate=date;}
   }
   for (const [i,row] of all.entries()) {
+    row.dailyVolume=row.volume/row.days;
     row.change=points(row.close-row.previous);
     row.rate=row.change/row.previous;
     row.amplitude=points(row.high-row.low)/row.previous;
@@ -81,12 +84,15 @@ export function overview(rows) {
   const high=rows.reduce((a,b)=>a.high>b.high?a:b);
   const low=rows.reduce((a,b)=>a.low<b.low?a:b);
   const range=points(high.high-low.low), change=points(last.close-first.previous);
+  const days=rows.reduce((sum,r)=>sum+r.days,0);
+  const volume=rows.reduce((sum,r)=>sum+r.volume,0);
   const done=rows.filter(r=>!r.partial);
   const streaks=runs(done);
   const up=done.filter(r=>r.change>0).length;
   const down=done.filter(r=>r.change<0).length;
   const longest=d=>Math.max(0,...streaks.filter(g=>g.direction===d).map(g=>g.count));
   return {from:first.from,base:first.base,previous:first.previous,close:last.close,
+    days,volume,dailyVolume:volume/days,
     high:high.high,highDate:high.highDate,low:low.low,lowDate:low.lowDate,
     range,position:range?(last.close-low.low)/range:null,
     change,rate:change/first.previous,fromHigh:last.close/high.high-1,fromLow:last.close/low.low-1,
