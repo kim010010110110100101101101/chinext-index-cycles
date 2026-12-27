@@ -1,14 +1,5 @@
-// All rates are decimals. Round only in the UI and machine-readable exports.
 export const spans = {day:3, week:12, month:36, quarter:36};
 export const periods = {day:'日', week:'周', month:'月', quarter:'季'};
-export const instruments = {
-  '399006':'创业板指', '000015':'上证红利', '000922':'中证红利',
-  '159915':'创业板ETF', '510880':'红利ETF', '515180':'红利ETF易方达'
-};
-export const pairs = {
-  sse:['399006','000015'], csi:['399006','000922'],
-  sseETF:['159915','510880'], csiETF:['159915','515180']
-};
 export function shiftMonth(date, months) {
   const [y,m,d]=date.split('-').map(Number);
   return new Date(Date.UTC(y,m-1+months,Math.min(d,new Date(Date.UTC(y,m+months,0)).getUTCDate()))).toISOString().slice(0,10);
@@ -28,128 +19,113 @@ export function bucket(date, freq) {
   const week=Math.ceil(((+th-Date.UTC(year,0,1))/86400000+1)/7);
   return {label:year+'-W'+String(week).padStart(2,'0'),end:iso(new Date(+th+86400000))};
 }
-export function tape(data, pair, asOf) {
-  const [ga,da]=pairs[pair].map(k=>data.codes.indexOf(k)+1);
-  if (!ga || !da) throw Error('缺少代码');
-  const cash=new Map(data.dividends.map(e=>[e.code+e.date,e.cash]));
-  const result=[];
-  for (const row of data.rows) {
-    const [date]=row;
-    if (asOf && date>asOf) break;
-    const prev=result.at(-1);
-    const g=row[ga], d=row[da];
-    const cg=cash.get(pairs[pair][0]+date)??0, cd=cash.get(pairs[pair][1]+date)??0;
-    const ug=prev ? prev.ug*((g+cg)/prev.g) : 1;
-    const ud=prev ? prev.ud*((d+cd)/prev.d) : 1;
-    const rel=k=>result.length<k ? null : (ug/result.at(-k).ug)/(ud/result.at(-k).ud)-1;
-    const m20=rel(20), m60=rel(60);
-    const signal=m60==null ? null : m20>.02 && m60>0 ? 1 : m20<-.02 && m60<0 ? -1 : 0;
-    result.push({date,g,d,ug,ud,m20,m60,signal});
-  }
-  return result;
-}
-export function aggregate(series, freq) {
-  const latest=series.at(-1).date;
-  const cutoff=shiftMonth(latest,-spans[freq]);
-  const groups=[];
-  for (let i=1;i<series.length;i++) {
-    const {label,end}=bucket(series[i].date,freq);
-    if (groups.at(-1)?.label!==label) groups.push({label,end,start:i});
-    groups.at(-1).stop=i;
-  }
-  const visible=groups.filter(p=>series[p.stop].date>=cutoff);
-  if (!visible.length) return [];
-  const origin=series[visible[0].start-1];
-  return visible.map(({label,end,start,stop})=>{
-    const before=series[start-1], last=series[stop];
-    const rg=last.ug/before.ug-1, rd=last.ud/before.ud-1;
-    const diff=rg-rd;
-    return {label,from:series[start].date,date:last.date,base:before.date,
-      partial:stop===series.length-1 && last.date<end, days:stop-start+1,
-      g:last.g,d:last.d,rg,rd,diff,leader:Math.abs(diff)<1e-12?0:Math.sign(diff),
-      totalG:last.ug/origin.ug-1,totalD:last.ud/origin.ud-1,
-      m20:last.m20,m60:last.m60,signal:last.signal};
-  });
-}
-function choose(n,k) {
-  if (k<0 || k>n) return 0;
-  let value=1;
-  for (let i=1;i<=Math.min(k,n-k);i++) value*= (n+1-i)/i;
-  return value;
-}
-// Exact upper tail of the number of runs, conditional on the two leader counts.
-export function runs(leaders) {
-  const xs=leaders.filter(x=>x!==0);
-  const n=xs.length, a=xs.filter(x=>x>0).length, b=n-a;
-  const flips=xs.slice(1).filter((x,i)=>x!==xs[i]).length;
-  const rate=n>1 ? flips/(n-1) : null;
-  if (!a || !b) return {a,b,n,flips,rate,expected:null,p:null};
-  let count=0;
-  for (let r=flips+1;r<=n;r++) {
-    const k=Math.floor(r/2);
-    count+=r%2===0 ? 2*choose(a-1,k-1)*choose(b-1,k-1)
-      : choose(a-1,k)*choose(b-1,k-1)+choose(a-1,k-1)*choose(b-1,k);
-  }
-  return {a,b,n,flips,rate,expected:2*a*b/(n*(n-1)),p:Math.min(1,count/choose(n,a))};
-}
-export function statistics(rows) {
-  const complete=rows.filter(r=>!r.partial), n=complete.length;
-  const mean=k=>complete.reduce((s,r)=>s+r[k],0)/n;
-  const x=mean('rg'), y=mean('rd');
-  let xy=0,xx=0,yy=0,opposite=0;
-  for (const {rg,rd} of complete) {
-    xy+=(rg-x)*(rd-y); xx+=(rg-x)**2; yy+=(rd-y)**2;
-    if (rg*rd<0) opposite++;
-  }
-  return {...runs(complete.map(r=>r.leader)),complete:n,
-    correlation:xx*yy>0 ? xy/Math.sqrt(xx*yy) : null,opposite:n?opposite/n:null};
-}
 
-// The close at t determines orders at t+1 close. Accrue t+1 returns FIRST.
-// Rebalance only on a change of state. Starting from cash costs one buy.
-export function simulate(signals, funds, bps=5) {
-  if (signals.length!==funds.length || signals.some((s,i)=>s.date!==funds[i].date)) throw Error('交易日未对齐');
-  if (!Number.isFinite(bps) || bps<0 || bps>100) throw Error('无效费率');
-  const fee=bps/10000;
-  const start=signals.findIndex(s=>s.signal!=null)+1;
-  if (!start || start>=funds.length) return null;
-  const books=[1,-1,0].map(direction=>({direction,g:0,d:0,peak:1,drawdown:0,changes:0,cost:0,history:[]}));
-  for (let i=start;i<funds.length;i++) {
-    const prev=funds[i-1], cur=funds[i];
-    for (const book of books) {
-      book.g*=cur.ug/prev.ug;
-      book.d*=cur.ud/prev.ud;
-      const target=(1+book.direction*signals[i-1].signal)/2;
-      if (target!==book.target) {
-        const first=i===start;
-        const gross=first ? 1 : book.g+book.d;
-        // Solve net = gross - fee * (absolute purchases + absolute sales).
-        const side=Math.sign(gross*target-book.g);
-        const net=first ? gross/(1+fee)
-          : (gross+fee*side*(book.g-book.d))/(1+fee*side*(2*target-1));
-        book.g=net*target;
-        book.d=net*(1-target);
-        book.cost+=gross-net;
-        book.target=target;
-        if (!first) book.changes++;
-      }
-      const value=book.g+book.d;
-      book.peak=Math.max(book.peak,value);
-      book.drawdown=Math.min(book.drawdown,value/book.peak-1);
-      book.history.push({date:cur.date,value:value-1,target:book.target});
-      book.profit=value-1;
+// Values are index points. Rates are fractions and use the previous close.
+const points=x=>Number(x.toFixed(2));
+const mean=values=>values.length?values.reduce((a,b)=>a+b,0)/values.length:null;
+export function aggregate(bars,freq) {
+  const latest=bars.at(-1)[0],cutoff=shiftMonth(latest,-spans[freq]);
+  const all=[];
+  for (let i=1;i<bars.length;i++) {
+    const [date,open,high,low,close]=bars[i];
+    const {label,end}=bucket(date,freq);
+    if (all.at(-1)?.label!==label) {
+      all.push({label,from:date,end,days:0,base:bars[i-1][0],previous:bars[i-1][4],
+        open,high,low,highDate:date,lowDate:date});
+    }
+    const row=all.at(-1);
+    row.date=date;
+    row.days++;
+    row.close=close;
+    if (high>=row.high) {row.high=high;row.highDate=date;}
+    if (low<=row.low) {row.low=low;row.lowDate=date;}
+  }
+  for (const [i,row] of all.entries()) {
+    row.change=points(row.close-row.previous);
+    row.rate=row.change/row.previous;
+    row.amplitude=points(row.high-row.low)/row.previous;
+    row.partial=row.date===latest && row.date<row.end;
+    // Do not count the base-only close as a full period.
+    for (const n of [5,10]) {
+      row['ma'+n]=i+1<n ? null : mean(all.slice(i+1-n,i+1).map(r=>r.close));
     }
   }
-  return {start:funds[start].date,end:funds.at(-1).date,books};
+  return all.filter(r=>r.date>=cutoff);
 }
-export function study(data,pair,asOf,bps=5) {
-  const daily=tape(data,pair,asOf);
-  const views={};
-  for (const f of Object.keys(spans)) {
-    const rows=aggregate(daily,f);
-    views[f]={rows,stats:statistics(rows)};
+
+// A flat close breaks both directions. Only finalized periods enter this list.
+export function runs(rows) {
+  const groups=[];
+  for (const r of rows) {
+    if (r.partial) continue;
+    const direction=Math.sign(r.change);
+    if (!direction || groups.at(-1)?.direction!==direction) {
+      groups.push({direction,from:r.from,base:r.base,previous:r.previous,count:0,days:0});
+    }
+    const g=groups.at(-1);
+    g.count++;
+    g.days+=r.days;
+    g.date=r.date;
+    g.close=r.close;
+    g.change=points(g.close-g.previous);
+    g.rate=g.change/g.previous;
   }
-  const fundPair=pair.slice(0,3)+'ETF';
-  const funds=pair===fundPair?daily:tape(data,fundPair,asOf);
-  return {daily,views,fundPair,trial:simulate(daily,funds,bps)};
+  return groups;
+}
+export function overview(rows) {
+  const first=rows[0],last=rows.at(-1);
+  const high=rows.reduce((a,b)=>a.high>b.high?a:b);
+  const low=rows.reduce((a,b)=>a.low<b.low?a:b);
+  const range=points(high.high-low.low), change=points(last.close-first.previous);
+  const done=rows.filter(r=>!r.partial);
+  const streaks=runs(done);
+  const up=done.filter(r=>r.change>0).length;
+  const down=done.filter(r=>r.change<0).length;
+  const longest=d=>Math.max(0,...streaks.filter(g=>g.direction===d).map(g=>g.count));
+  return {from:first.from,base:first.base,previous:first.previous,close:last.close,
+    high:high.high,highDate:high.highDate,low:low.low,lowDate:low.lowDate,
+    range,position:range?(last.close-low.low)/range:null,
+    change,rate:change/first.previous,fromHigh:last.close/high.high-1,fromLow:last.close/low.low-1,
+    complete:done.length,up,down,flat:done.length-up-down,upRatio:done.length?up/done.length:null,
+    meanRate:mean(done.map(r=>r.rate)),meanAmplitude:mean(done.map(r=>r.amplitude)),
+    maxUp:longest(1),maxDown:longest(-1),streaks};
+}
+export function study(data,asOf=data.rows.at(-1)[0]) {
+  const bars=data.rows.filter(r=>r[0]<=asOf);
+  if (bars.length<2) throw Error('没有可用的复盘交易日');
+  const views={};
+  for (const freq of Object.keys(periods)) {
+    const rows=aggregate(bars,freq);
+    views[freq]={rows,stats:overview(rows)};
+  }
+  return views;
+}
+
+// Close-to-close reversals. Never backdate the day a pivot became knowable.
+export function swings(bars,threshold=.10) {
+  if (!(threshold>0 && threshold<1)) throw Error('无效反转阈值');
+  let direction=0,peak=0,trough=0;
+  const pivots=[];
+  const mark=(index,kind,i)=>pivots.push({index,kind,date:bars[index][0],level:bars[index][4],confirmed:bars[i][0]});
+  for (let i=1;i<bars.length;i++) {
+    const close=bars[i][4];
+    if (close>=bars[peak][4]) peak=i;
+    if (close<=bars[trough][4]) trough=i;
+    if (direction>=0 && (bars[peak][4]-close)/bars[peak][4]>=threshold-1e-12) {
+      mark(peak,'high',i);
+      direction=-1;
+      trough=i;
+    } else if (direction<=0 && (close-bars[trough][4])/bars[trough][4]>=threshold-1e-12) {
+      mark(trough,'low',i);
+      direction=1;
+      peak=i;
+    }
+  }
+  return pivots.map((p,i)=>{
+    const q=pivots[i+1];
+    const end=q?.index??bars.length-1, [date,,,,close]=bars[end];
+    const change=points(close-p.level);
+    return {from:p.date,previous:p.level,date,close,change,rate:change/p.level,
+      days:end-p.index,confirmed:q?.confirmed??null,fromConfirmed:p.confirmed};
+  });
 }

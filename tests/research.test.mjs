@@ -1,25 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {validate,parseActions,toBars,endOfDay} from '../scripts/feeds.mjs';
-import {aggregate,tape,study,pairs,bucket,shiftMonth,statistics,runs,simulate} from '../docs/assets/research.js';
+import {validate,toBars,endOfDay,sseTarget,mergeBars} from '../scripts/feeds.mjs';
+import {aggregate,study,bucket,shiftMonth,runs,swings} from '../docs/assets/research.js';
 
 const archive=JSON.parse(fs.readFileSync('data/source/daily.json','utf8'));
-const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-9, a+' != '+b);
+const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,a+' != '+b);
 const sample='2026-12-25';
+const views=study(archive,sample);
 
-test('archive is synchronous, sorted and contains valid quotes',()=>{
+test('archive has a single instrument with dated OHLC bars',()=>{
   validate(archive);
-  assert.equal(archive.rows.filter(([d])=>d<=sample).length,724);
+  assert.deepEqual(Object.keys(archive).sort(),['code','rows']);
+  assert.equal(archive.code,'399006');
+  const history=archive.rows.filter(([d])=>d<=sample);
+  assert.equal(history.length,724);
+  assert.deepEqual(history.at(-1),[sample,2226.02,2250.14,2189.33,2189.33]);
   const copy=structuredClone(archive);
-  copy.rows[7][2]=null;
+  copy.rows[7][2]=copy.rows[7][3]-1;
   assert.throws(()=>validate(copy));
-  assert.throws(()=>toBars([['2026-01-01',0,50],['2026-01-01',0,49]],'000015','2026-01-01','2026-01-02'));
+  copy.rows[7]=copy.rows[6];
+  assert.throws(()=>validate(copy));
 });
-
-test('China cutoff never takes a noon quote',()=>{
+test('both feeds publish open, close, high, low in that order',()=>{
+  const raw=[['2026-01-05','3229.930','3294.550','3295.290','3229.930','0']];
+  const parse=rows=>toBars(rows,'399006','2026-01-01',sample);
+  assert.deepEqual(parse(raw).get('2026-01-05'),[3229.93,3295.29,3229.93,3294.55]);
+  assert.throws(()=>parse([...raw,...raw]));
+  assert.throws(()=>parse([['2026-01-05',100,101,99,95]]));
+});
+test('secondary quotes only add new dates and cannot hide gaps',()=>{
+  const old={code:'399006',rows:archive.rows.slice(0,4)};
+  const sessions=archive.rows.slice(2,5).map(r=>r[0]);
+  const bars=new Map(archive.rows.slice(2,5).map(([d,...v])=>[d,v]));
+  bars.get(sessions[0])[1]+=1;
+  assert.deepEqual(mergeBars(old,sessions,bars,true).rows,archive.rows.slice(0,5));
+  assert.throws(()=>mergeBars(old,[sessions[0],sessions[2]],bars,true));
+  bars.delete(sessions[2]);
+  assert.throws(()=>mergeBars(old,sessions,bars,false));
+});
+test('China cutoff excludes intraday quotes and handles long closures',()=>{
   assert.equal(endOfDay(new Date('2026-02-01T11:59:59Z')),'2026-01-31');
   assert.equal(endOfDay(new Date('2026-02-01T12:00:00Z')),'2026-02-01');
+  const js='var systemDate_global = "2027-01-03"; var whetherTradeDate_global=false; var lastTradeDate_global="2026-12-31";';
+  assert.equal(sseTarget(js,new Date('2027-01-03T14:00:00Z')),'2026-12-31');
+  assert.throws(()=>sseTarget(js,new Date('2027-01-04T00:05:00Z')));
 });
 test('calendar month clipping, ISO year and quarter rollover',()=>{
   assert.equal(shiftMonth('2024-05-31',-3),'2024-02-29');
@@ -27,100 +52,65 @@ test('calendar month clipping, ISO year and quarter rollover',()=>{
   assert.deepEqual(bucket('2024-12-30','week'),{label:'2025-W01',end:'2025-01-03'});
   assert.equal(bucket('2025-04-01','quarter').end,'2025-06-30');
 });
-test('reference windows, full boundary groups, first return and incomplete periods',()=>{
-  const {views}=study(archive,'sse',sample);
+test('reference windows keep full boundary groups and exclude partial periods from counts',()=>{
   assert.deepEqual(Object.values(views).map(v=>v.rows.length),[60,52,36,12]);
+  assert.deepEqual(Object.values(views).map(v=>v.stats.complete),[60,52,35,11]);
   assert.equal(views.week.rows[0].base,'2025-12-19');
   assert.equal(views.day.rows[0].base,'2026-09-24');
-  assert.equal(views.month.stats.complete,35);
-  assert.equal(views.quarter.stats.complete,11);
-  assert.equal(views.week.stats.complete,52);
-  const m=views.month.rows;
-  near(m[0].rg,m[0].g/1891.37-1);
-  near(m.at(-1).rg,2189.33/2542.18-1);
-  near(m.at(-1).totalD,3356.84/2797.82-1);
-  assert.equal(views.month.stats.flips,15);
-  assert.equal(views.month.stats.n,35);
-  assert.equal(views.month.stats.a,18);
-  assert.equal(views.month.stats.b,17);
+  assert.equal(views.month.rows.at(-1).partial,true);
+  assert.equal(views.month.stats.streaks.at(-1).date,'2026-11-30');
+  assert.equal(views.month.stats.up,19);
 });
-test('as-of truncation does not leak future prices, dividends or signals',()=>{
+test('periods use first open, intraday extremes and prior close',()=>{
+  const sampleBars=[
+    ['2024-01-31',99,104,97,100],['2024-02-01',102,108,101,103],
+    ['2024-02-02',104,114,95,105],['2024-02-29',103,109,96,106]];
+  const [m]=aggregate(sampleBars,'month');
+  assert.deepEqual([m.open,m.high,m.low,m.close,m.change,m.days],[102,114,95,106,6,3]);
+  assert.equal(m.highDate,'2024-02-02');
+  near(m.rate,.06);near(m.amplitude,.19);
+  assert.deepEqual(Object.values(views).map(v=>v.rows.at(-1).change),[-48.71,-149.06,-352.85,-945.95]);
+  near(views.month.stats.position,(2189.33-1482.99)/(4380.41-1482.99));
+});
+test('rates compound to the same point change from each window base',()=>{
+  for (const {rows,stats} of Object.values(views)){
+    near(rows.reduce((prod,r)=>prod*(1+r.rate),1),stats.close/stats.previous);
+    near(rows.reduce((s,r)=>s+r.change,0),stats.change);
+    assert.equal(stats.up+stats.down+stats.flat,stats.complete);
+  }
+});
+test('replay ignores future extremes and uses pre-window observations for moving averages',()=>{
   const date='2025-01-15';
-  const short={...archive,rows:archive.rows.filter(r=>r[0]<=date),dividends:archive.dividends.filter(e=>e.date<=date)};
-  assert.deepEqual(study(archive,'sseETF',date),study(short,'sseETF'));
-  const first=study(archive,'sse','2024-01-02');
-  assert.equal(first.trial,null);
-  assert.equal(first.views.week.stats.n,0);
-  assert.equal(first.daily.at(-1).signal,null);
+  assert.deepEqual(study(archive,date),study({rows:archive.rows.filter(r=>r[0]<=date)}));
+  const first=study(archive,'2024-01-02');
+  assert.equal(first.week.stats.complete,0);
+  assert.equal(first.week.stats.upRatio,null);
+  assert.equal(first.day.rows[0].ma5,null);
+  const idx=archive.rows.findIndex(r=>r[0]===views.day.rows[0].date);
+  near(views.day.rows[0].ma10,archive.rows.slice(idx-9,idx+1).reduce((a,r)=>a+r[4],0)/10);
 });
-test('dividends use ex-date per share, unknown conversions stop update',()=>{
-  const html='<th>分红发放日</th><tr><td>2024</td><td>2024-01-22</td><td>2024-01-23</td><td>每10份派现金1.3100元</td></tr></table>拆分折算比例暂无</table>';
-  assert.deepEqual(parseActions(html,'510880',sample),[{code:'510880',date:'2024-01-23',cash:.131}]);
-  assert.throws(()=>parseActions(html.replace('暂无','2025-01-01'),'510880',sample));
-  const x=tape(archive,'sseETF','2024-01-23');
-  near(x.at(-1).ud/x.at(-2).ud,(x.at(-1).d+.131)/x.at(-2).d);
-  near(x.at(-1).ug/x.at(-2).ug,x.at(-1).g/x.at(-2).g);
+test('flat closes break runs and unfinished changes are skipped',()=>{
+  const rs=[1,1,0,1,-1,-1,-1].map((change,i)=>({change,date:i,previous:10,close:10+change,days:1,partial:i===6}));
+  assert.deepEqual(runs(rs).map(g=>[g.direction,g.count]),[[1,2],[0,1],[1,1],[-1,2]]);
 });
-test('each pair compounds to identical wealth in every frequency',()=>{
-  for (const key of Object.keys(pairs)) {
-    const t=tape(archive,key,sample);
-    const m=t.at(-1);
-    near(m.m20,(m.ug/t.at(-21).ug)/(m.ud/t.at(-21).ud)-1);
-    assert.equal(m.signal,-1);
-    for (const f of ['day','week','month','quarter']) {
-      const rows=aggregate(t,f);
-      for (const k of ['g','d']) {
-        const compound=rows.reduce((v,r)=>v*(1+r['r'+k]),1);
-        near(compound,m['u'+k]/t.find(r=>r.date===rows[0].base)['u'+k]);
-      }
-    }
-  }
+test('reversal threshold confirms a pivot later, never ahead of the confirming close',()=>{
+  const bars=[100,110,120,115,108,101,112].map((x,i)=>[i,x,x,x,x]);
+  assert.equal(swings(bars.slice(0,4),.10)[0].confirmed,null);
+  const legs=swings(bars,.10);
+  assert.deepEqual(legs.map(g=>[g.from,g.date,g.confirmed]),[[0,2,4],[2,5,6],[5,6,null]]);
+  assert.equal(legs[1].days,3);
+  assert.equal(legs[1].change,-19);
+  assert.deepEqual(swings(bars,.30),[]);
+  assert.throws(()=>swings(bars,0));
 });
-test('exact runs probability agrees with exhaustive random orderings',()=>{
-  const cases=Array.from({length:256},(_,n)=>Array.from({length:8},(_,i)=>n&(1<<i)?1:-1));
-  for (const c of cases) {
-    const t=runs(c);
-    if (!t.a || !t.b) {assert.equal(t.p,null);continue;}
-    const subset=cases.filter(s=>s.filter(x=>x===1).length===t.a);
-    const counts=subset.map(s=>s.slice(1).filter((x,i)=>x!==s[i]).length);
-    near(t.p,counts.filter(x=>x>=t.flips).length/counts.length);
-    near(t.expected,counts.reduce((a,b)=>a+b,0)/counts.length/7);
-  }
-});
-test('ties removed, incomplete observations do not affect statistics',()=>{
-  const s=statistics([{rg:1,rd:-1,leader:1},{rg:0,rd:0,leader:0},{rg:-1,rd:1,leader:-1},{rg:9,rd:9,leader:1,partial:true}]);
-  assert.equal(s.flips,1);assert.equal(s.n,2);assert.equal(s.complete,3);near(s.correlation,-1);
-});
-test('trade next close after return accrual, passive benchmark drifts, fees self-financing',()=>{
-  const sig=[1,-1,-1,-1].map((signal,date)=>({signal,date}));
-  const funds=[1,3,6,24].map((ug,date)=>({ug,ud:1,date}));
-  const [long,rev,passive]=simulate(sig,funds,0).books;
-  near(long.profit,1);near(rev.profit,3);near(passive.profit,3.5);
-  assert.equal(long.changes,1);
-  const [costly]=simulate(sig,funds,10).books;
-  near(costly.profit+1,2/1.001*.999/1.001);
-  assert.ok(costly.profit<long.profit);
-});
-test('published archive and offline document match the validated input',()=>{
+test('published files contain only the single index archive and period statistics',()=>{
   const built=JSON.parse(fs.readFileSync('docs/data/archive.json','utf8'));
   assert.deepEqual(built.rows,archive.rows);
   assert.equal(built.status.asOf,archive.rows.at(-1)[0]);
-  for (const key of Object.keys(pairs)) {
-    const json=JSON.parse(fs.readFileSync('docs/data/'+key+'.json','utf8'));
-    assert.equal(json.views.day.rows.at(-1).date,built.status.asOf);
-    assert.ok(json.simulation.books.every(b=>b.drawdown<=0 && b.cost>=0));
-  }
-  const file=fs.readFileSync('创业板与红利轮动_展示页.html','utf8');
+  const json=JSON.parse(fs.readFileSync('docs/data/periods.json','utf8'));
+  assert.deepEqual(fs.readdirSync('docs/data').sort(),['archive.json','periods.json']);
+  for (const f of ['day','week','month','quarter']) assert.equal(json.views[f].rows.at(-1).date,built.status.asOf);
+  const file=fs.readFileSync('创业板指点位与周期_展示页.html','utf8');
   assert.ok(file.includes('window.ARCHIVE='));
   assert.doesNotMatch(file,/src="assets\/|href="assets\//);
-});
-
-test('SSE backup confirms holiday closure and rejects a stale clock',async()=>{
-  const {sseTarget}=await import('../scripts/feeds.mjs');
-  const js='var systemDate_global = "2027-01-03"; var whetherTradeDate_global=false; var lastTradeDate_global="2026-12-31";';
-  assert.equal(sseTarget(js,new Date('2027-01-03T14:00:00Z')),'2026-12-31');
-  assert.throws(()=>sseTarget(js,new Date('2027-01-04T00:05:00Z')));
-  const open=js.replace('2027-01-03','2027-01-04').replace('false','true');
-  assert.equal(sseTarget(open,new Date('2027-01-04T01:00:00Z')),'2026-12-31');
-  assert.equal(sseTarget(open,new Date('2027-01-04T14:00:00Z')),'2027-01-04');
 });

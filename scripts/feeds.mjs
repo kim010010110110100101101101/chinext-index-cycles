@@ -1,7 +1,6 @@
-// Unadjusted closes. Distributions are handled separately on each ex date.
-export const codes = ['399006', '000015', '000922', '159915', '510880', '515180'];
+export const code = '399006';
 export const base = '2023-12-29';
-const symbol = code => (/^[31]/.test(code) ? 'sz' : 'sh') + code;
+const symbol = code => (code.startsWith('3') ? 'sz' : 'sh') + code;
 const browser = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36';
 
 async function read(url, referer, attempts=2) {
@@ -30,12 +29,12 @@ export function endOfDay(now) {
 }
 export function toBars(rows, code, from, until) {
   const result = new Map();
-  for (const [date,,value] of rows) {
+  for (const [date,open,close,high,low] of rows) {
     if (date < from || date > until) continue;
-    const v = Number(value);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(v) || !(v>0) || result.has(date))
+    const bar = [open, high, low, close].map(x=>Number(Number(x).toFixed(2)));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !validBar(bar) || result.has(date))
       throw Error('无效或重复行情 '+code+' '+date);
-    result.set(date, Number(v.toFixed(/^[15]/.test(code) ? 3 : 2)));
+    result.set(date, bar);
   }
   if (!result.size) throw Error('无行情 '+code);
   return result;
@@ -43,7 +42,7 @@ export function toBars(rows, code, from, until) {
 export async function east(code, from, until) {
   const args = new URLSearchParams({
     secid:(symbol(code).startsWith('sh')?'1.':'0.')+code,
-    fields1:'f1,f2,f3,f4,f5,f6', fields2:'f51,f52,f53', klt:101, fqt:0,
+    fields1:'f1,f2,f3,f4,f5,f6', fields2:'f51,f52,f53,f54,f55', klt:101, fqt:0,
     beg:from.replaceAll('-',''), end:until.replaceAll('-',''), lmt:1000000
   });
   const {data} = JSON.parse(await read('https://push2his.eastmoney.com/api/qt/stock/kline/get?'+args,'https://quote.eastmoney.com/'));
@@ -119,49 +118,33 @@ export async function calendar(now, from) {
   if (sessions[0]!==from) throw Error('缺少基准日');
   return {sessions,name};
 }
-export function parseActions(html, code, until) {
-  const table = html.split('分红发放日')[1]?.split('</table>')[0];
-  const splits = html.split('拆分折算比例')[1]?.split('</table>')[0];
-  if (!table || !splits) throw Error('分红表格式异常 '+code);
-  const rows = [...table.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(m=>m[1]);
-  if (!rows.length) throw Error('分红表为空 '+code);
-  const cash = [];
-  for (const row of rows) {
-    if (row.includes('暂无分红信息')) continue;
-    const values=[...row.matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map(m=>m[1].trim());
-    const date=values[2], amount=values[3]?.match(/每([\d.]+)份派现金([\d.]+)元/);
-    if (!/^\d{4}-\d\d-\d\d$/.test(date) || !amount || !(+amount[2]>0 && +amount[1]>0)) throw Error('分红字段异常 '+code);
-    if (date>base && date<=until) cash.push({code,date,cash:Number((+amount[2]/+amount[1]).toFixed(8))});
-  }
-  if (!/暂无|[0-9]{4}-[0-9]{2}-[0-9]{2}/.test(splits)) throw Error('拆分表异常 '+code);
-  for (const [date] of splits.matchAll(/\d{4}-\d{2}-\d{2}/g)) {
-    if (date>base && date<=until) throw Error('请先核对份额折算 '+code+' '+date);
-  }
-  return cash;
-}
-export async function actions(code, until) {
-  const html=await read('https://fundf10.eastmoney.com/fhsp_'+code+'.html','https://fundf10.eastmoney.com/');
-  return parseActions(html,code,until);
+
+function validBar(values) {
+  const [open,high,low,close]=values;
+  return values.length===4 && values.every(x=>Number.isFinite(x) && x>0) &&
+    high>=Math.max(open,close) && low<=Math.min(open,close);
 }
 export function validate(data) {
-  if (data.codes.join()!==codes.join() || data.rows[0]?.[0]!==base || data.rows[1]?.[0]!=='2024-01-02')
-    throw Error('基准、起始日或代码不一致');
-  const days = new Set();
-  let prev;
+  if (data.code!==code || data.rows[0]?.[0]!==base || data.rows[1]?.[0]!=='2024-01-02')
+    throw Error('指数代码、基准日或起始日不一致');
+  let previous;
   for (const row of data.rows) {
-    const [date,...prices]=row;
+    const [date,...values]=row;
     if (!/^\d{4}-\d\d-\d\d$/.test(date) || new Date(date).toISOString().slice(0,10)!==date ||
-        [0,6].includes(new Date(date).getUTCDay()) || (prev && prev[0]>=date)) throw Error('交易日异常 '+date);
-    if (prices.length!==codes.length || prices.some((v,i)=>!Number.isFinite(v) || v<=0 ||
-        (prev && Math.abs(v/prev[i+1]-1)>.22))) throw Error('行情异常，请核对除权或缺值 '+date);
-    days.add(date);
-    prev=row;
-  }
-  const seen=new Set();
-  for (const {code,date,cash} of data.dividends) {
-    if (!codes.slice(3).includes(code) || !days.has(date) || !Number.isFinite(cash) || cash<=0 || seen.has(code+date))
-      throw Error('分红异常 '+code+' '+date);
-    seen.add(code+date);
+        [0,6].includes(new Date(date).getUTCDay()) || (previous && previous[0]>=date)) throw Error('交易日异常 '+date);
+    if (!validBar(values) || (previous && Math.abs(row[4]/previous[4]-1)>.22)) throw Error('点位异常 '+date);
+    previous=row;
   }
   return data;
+}
+export function mergeBars(old,sessions,bars,secondary) {
+  const from=sessions[0];
+  const rows=(old?.rows??[]).filter(r=>r[0]<from);
+  const previous=new Map(old?.rows.map(row=>[row[0],row]));
+  for (const date of sessions) {
+    if (!bars.has(date)) throw Error('缺少行情 '+date);
+    rows.push(secondary && previous.has(date)?previous.get(date):[date,...bars.get(date)]);
+  }
+  if (old?.rows.some(([d],i)=>rows[i]?.[0]!==d)) throw Error('不能删除或错位已归档交易日');
+  return validate({code,rows});
 }
