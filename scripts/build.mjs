@@ -13,7 +13,7 @@ save('docs/data/archive.json',archive+'\n');
 const views=study(source);
 const contribution=contributionHistory(source).get(status.asOf);
 if(process.env.GITHUB_STEP_SUMMARY){
-  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,`创业板 ETF 定投参考 · ${status.asOf} · ${contribution.label} · 自 ${contribution.since} 起\n`);
+  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,`创业板 ETF 定投参考 · ${status.asOf} · ${contribution.operation} · 自 ${contribution.since} 起\n`);
 }
 save('docs/data/periods.json',JSON.stringify({code:source.code,asOf:status.asOf,startYear,contribution,views},
   (k,x)=>typeof x==='number'?Number(x.toFixed(10)):x,2)+'\n');

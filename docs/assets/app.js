@@ -25,23 +25,44 @@ const volumeCell=v=>`<span title="${Math.round(v).toLocaleString('en-US')} 手">
 const summaryPair=(key,val)=>`<div class="row"><span>${key}</span><b>${val}</b></div>`;
 
 function rules(selected){
-  return `<div class="rule-grid">${['normal','half','pause','trim'].map(state=>{
+  return `<div class="rule-grid">${['normal','pause','trim','exit'].map(state=>{
     const rule=planRules[state];
     return `<div class="rule${state===selected?' applicable':''}"><b>${rule.label}</b><span>${rule.condition}</span>
        <p>${rule.action}</p></div>`;
   }).join('')}</div>
-  ${selected==='half'?'<p class="note">当收盘重新达到 60 日均线，或高于 250 日均线的 80% 时，退出减半状态。未触发高位规则时，恢复正常定投。</p>':''}
-  <p class="note">按预先选定的周或月定投日执行一次，使用此前最近一次收盘信号。每个交易日收盘后更新，切换图表周期不影响判断。若已到个人仓位上限，先暂停新增。减仓只处理超配部分，同一信号不重复减仓。</p>
-  <p class="note">规则使用创业板指 399006 的收盘点位，适用于跟踪该指数的 ETF。阈值是控制新增投入节奏的研究假设，未经收益优化。未计入费率、跟踪误差、溢折价及个人投资期限，指数仍可能继续下跌。</p>`;
+  <p class="note"><b>清仓优先。</b>从首次达到 250 日均线的 150% 当天起跟踪最高收盘。若回落达 10%，触发一次清仓。若回落尚不足 10% 时收盘已低于 250 日均线的 120%，则取消跟踪。</p>
+  <p class="note"><b>恢复定投。</b>清仓后从下一交易日开始计数。连续 5 个交易日收盘不超过各自 250 日均线的 110%，才在下个计划定投日恢复，期间保持空仓。任一天超出门槛就重新计数。</p>
+  <p class="note">只对本策略的 ETF 仓位进行判断。清仓以外的信号按周或月定投日执行，使用此前最近一次收盘数据。已到仓位上限时暂停新增，减仓只处理超配部分。每个交易日收盘后更新，切换图表周期不影响判断。</p>
+  <p class="note">规则使用创业板指 399006 的收盘点位，适用于跟踪该指数的 ETF。阈值是研究假设，未经收益优化。清仓后可能错过反弹。未计入费率、跟踪误差、溢折价及个人投资期限，指数仍可能继续下跌。</p>`;
+}
+function exitHistory(){
+  const cycles=[];
+  for(const s of signals.values()){
+    if(s.event==='exit')cycles.push({date:s.date});
+    if(s.event==='resume')cycles.at(-1).resume=s.date;
+  }
+  if(!cycles.length)return '';
+  return `<div class="exit-history"><b>清仓与恢复记录</b><small>点击日期复盘</small>
+    ${cycles.reverse().map(c=>`<div>清仓 ${dateLink(c.date)} <span>→</span> ${c.resume?'恢复 '+dateLink(c.resume):'空仓等待中'}</div>`).join('')}</div>`;
+}
+function planReason(s,rule){
+  if(s.state==='waiting')return `已收录 ${s.count} 个交易日，需要 250 日。`;
+  if(s.state==='exit'){
+    if(s.event==='exit')return `从 ${s.watch.peakDate} 的 ${num(s.watch.peakCents/100)} 点回落 ${pct(1-s.close*100/s.watch.peakCents,false)}，触发清仓。`;
+    return `${s.since} 触发清仓 · 恢复进度 ${s.recoveryDays}/5 日 · 今日门槛 ≤ ${num(s.recoveryLevel)} 点`;
+  }
+  if(s.watch)return `高位跟踪中 · 最高收盘 ${num(s.watch.peakCents/100)} 点 · 回落 10% 至 ${num(s.exitLevel)} 点触发清仓`;
+  if(s.event==='resume')return '连续 5 个交易日满足恢复条件，空仓等待结束。';
+  return `${rule.phase} · ${s.since} 起 · ${rule.condition}`;
 }
 function planCard(){
   const s=signals.get(date),rule=planRules[s.state];
   const outdated=date===latest && stale;
   const caption=date!==latest?'历史复盘':outdated?'上次收盘':'收盘参考';
   const status=outdated?'待更新':s.label;
-  const description=outdated?`最近信号为“${s.label}”，请等待更新后再判断。`:rule.action;
-  const reason=s.state==='waiting'?`已收录 ${s.count} 个交易日，需要 250 日。`:
-    `${rule.phase} · ${s.since} 起 · ${rule.condition}`;
+  const description=outdated?`最近信号为“${s.operation}”，请等待更新后再判断。`:
+    s.state==='exit' && !s.event?'维持空仓，暂停新增。已清仓无需再次卖出。':rule.action;
+  const reason=outdated?'':planReason(s,rule);
   return `<section class="card plan" data-state="${outdated?'stale':s.state}" aria-label="创业板 ETF 定投参考">
     <div class="plan-row">
       <div class="verdict">
@@ -52,7 +73,7 @@ function planCard(){
         ${[['60 日均线',num(s.ma60)],['250 日均线',num(s.ma250)],['偏离 250 日均线',pct(s.deviation)],['距 250 日收盘高点',pct(s.drawdown)]].map(([k,v])=>`<div>${k}<b>${v}</b></div>`).join('')}
       </div>
     </div>
-    <details><summary>定投规则与风险</summary>${rules(outdated?null:s.state)}</details>
+    <details><summary>定投规则与风险</summary>${rules(outdated?null:s.state)}${exitHistory()}</details>
   </section>`;
 }
 
@@ -120,12 +141,12 @@ function market() {
       <div class="row"><h2>分期明细 <small>${periods[freq]}线 · ${rows.length} 期</small></h2>
         <button id="download" class="outline"><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 12v5h14v-5"/></svg>导出 CSV</button></div>
       ${table('周期|截止日|定投参考|开盘|最高|最低|收盘|涨跌点数|涨跌幅|振幅|成交量'+(freq==='day'?'':'|日均成交量')+'|交易日数',rows.slice().reverse().map(r=>`<tr>
-        <td>${r.label}${pending(r)}</td><td>${dateLink(r.date)}</td><td class="plan-cell">${signals.get(r.date).label}</td>
+        <td>${r.label}${pending(r)}</td><td>${dateLink(r.date)}</td><td class="plan-cell" data-state="${signals.get(r.date).state}">${signals.get(r.date).operation}</td>
         <td>${num(r.open)}</td><td title="${r.highDate}">${num(r.high)}</td><td title="${r.lowDate}">${num(r.low)}</td><td><b>${num(r.close)}</b></td>
         <td class="${tone(r.change)}">${delta(r.change)}</td><td class="${tone(r.change)}">${pct(r.rate)}</td>
         <td>${display(r.amplitude)}</td><td>${volumeCell(r.volume)}</td>
         ${freq==='day'?'':`<td>${volumeCell(r.dailyVolume)}</td>`}<td>${r.days}</td></tr>`),'limit')}
-      <p class="note">点击截止日复盘。定投参考按各期截止日的日线计算，供下一次定投时参考。区间起算点为 ${rows[0].base} 的 ${num(rows[0].previous)} 点。${rows[0].inaugural?'发布首期仅覆盖 2010-06-01 起的实际行情，按发布基点计算涨跌。':''}</p>
+      <p class="note">点击截止日复盘。定投参考取截止日的收盘信号。清仓只触发一次，期内的清仓与恢复日期可在上方规则中查看。区间起算点为 ${rows[0].base} 的 ${num(rows[0].previous)} 点。${rows[0].inaugural?'发布首期仅覆盖 2010-06-01 起的实际行情，按发布基点计算涨跌。':''}</p>
     </section>`;
   const key=date+'-'+freq;
   observer=plot(rows.map(r=>({...r,short:short(r)})),mode,showMA,freq,offsets.get(key),x=>offsets.set(key,x));
@@ -133,10 +154,13 @@ function market() {
   $('#download').onclick=()=>csv(rows);
 }
 function csv(rows) {
-  const header=['创业板指399006周期','前收盘日','首个交易日','截止日','交易日数','周期状态','前收盘','开盘','最高','最高日期','最低','最低日期','收盘','涨跌点数','涨跌幅(%)','振幅(%)','MA5','MA10','成交量(手)','日均成交量(手)','截止日定投参考','计划投入比例(%)'];
-  const cells=rows.map(r=>[r.label,r.base,r.from,r.date,r.days,r.inaugural?'发布首期':r.partial?'未完结':'完整',r.previous,r.open,r.high,r.highDate,r.low,r.lowDate,r.close,
-    r.change,(r.rate*100).toFixed(6),(r.amplitude*100).toFixed(6),r.ma5?.toFixed(2)??'',r.ma10?.toFixed(2)??'',r.volume,r.dailyVolume.toFixed(2),signals.get(r.date).label,
-    signals.get(r.date).fraction==null?'':signals.get(r.date).fraction*100]);
+  const header=['创业板指399006周期','前收盘日','首个交易日','截止日','交易日数','周期状态','前收盘','开盘','最高','最高日期','最低','最低日期','收盘','涨跌点数','涨跌幅(%)','振幅(%)','MA5','MA10','成交量(手)','日均成交量(手)','截止日定投参考','计划投入比例(%)','当日操作','状态起始日','恢复连续达标日数'];
+  const cells=rows.map(r=>{
+    const signal=signals.get(r.date);
+    return [r.label,r.base,r.from,r.date,r.days,r.inaugural?'发布首期':r.partial?'未完结':'完整',r.previous,r.open,r.high,r.highDate,r.low,r.lowDate,r.close,
+      r.change,(r.rate*100).toFixed(6),(r.amplitude*100).toFixed(6),r.ma5?.toFixed(2)??'',r.ma10?.toFixed(2)??'',r.volume,r.dailyVolume.toFixed(2),
+      signal.label,signal.fraction==null?'':signal.fraction*100,signal.operation,signal.since,signal.recoveryDays??''];
+  });
   const blob=new Blob(['\ufeff'+[header,...cells].map(r=>r.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
   const link=document.createElement('a');
   link.href=URL.createObjectURL(blob);
@@ -192,7 +216,7 @@ function method(){
     <p>量柱对应 399006 行情中的成交量，单位为手。周、月、年成交量按期内各交易日加总。日均成交量等于总量除以实际交易日数，未完结期只统计到所选日期。移动鼠标或点按量柱可查看精确手数，CSV 也保留原始手数。</p>
     <p>部分早期月份的东方财富和深交所成交量有差异，历史数据统一按东方财富日线汇总。跨年比较时请留意这一差异。</p>
     <h2>创业板 ETF 定投参考</h2>
-    <p>60 日和 250 日均线分别取截至所选收盘日最近 60、250 个交易日收盘的算术平均。偏离幅度为收盘点位除以 250 日均线再减 1。距高点的幅度用最近 250 个交易日的最高收盘计算，用于了解回撤程度。样本不足 250 日时不生成信号。判断使用未四舍五入的数值。</p>
+    <p>60 日和 250 日均线分别取截至所选收盘日最近 60、250 个交易日收盘的算术平均。偏离幅度为收盘点位除以 250 日均线再减 1。距高点的幅度用最近 250 个交易日的最高收盘计算，仅供了解回撤程度。清仓依据高位跟踪开始后的最高收盘计算。样本不足 250 日时不生成信号。判断使用未四舍五入的数值。</p>
     ${rules()}
     <h2>连续涨跌与波段</h2>
     <p>周五、自然月末、年末前的最后一期暂标未完结。遇末日休市，在下一期出现时确认。图表和均线包括暂未完结期，涨跌分布、连续期数只用完整期。持平会中断连涨或连跌。平均涨跌幅为各期算术平均。</p>

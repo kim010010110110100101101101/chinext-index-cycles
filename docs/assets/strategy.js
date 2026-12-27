@@ -1,10 +1,9 @@
-// A scheduled contribution rule, using the underlying index's completed daily closes.
-// Multipliers apply to the next planned contribution, never to existing holdings.
+// Fractions apply to a scheduled purchase, never to existing holdings.
 export const planRules = {
-  trim:{label:'考虑减仓',fraction:0,phase:'大幅偏高',condition:'收盘比 250 日均线高至少 35%',action:'暂停新增。仅当 ETF 仓位超过预设上限时，考虑调回目标比例。'},
+  normal:{label:'正常定投',fraction:1,phase:'常规定投区间',condition:'收盘低于 250 日均线的 120%，且不在空仓等待期',action:'下个定投日按原预算投入 100%，不补投此前留存的现金。'},
   pause:{label:'暂停定投',fraction:0,phase:'偏高',condition:'收盘比 250 日均线高 20% 至不足 35%',action:'本期暂停新增，保留预算。已有仓位按原计划管理。'},
-  half:{label:'减半定投',fraction:.5,phase:'深度回撤',condition:'收盘比 250 日均线低至少 20%，且低于 60 日均线',action:'下个定投日按原预算投入 50%，其余留作现金。'},
-  normal:{label:'正常定投',fraction:1,phase:'常规定投区间',condition:'未触发减半、暂停或减仓条件',action:'下个定投日按原预算投入 100%，不补投此前留存的现金。'},
+  trim:{label:'考虑减仓',fraction:0,phase:'大幅偏高',condition:'收盘比 250 日均线高至少 35%',action:'暂停新增。仅当 ETF 仓位超过预设上限时，考虑调回目标比例。'},
+  exit:{label:'清仓',fraction:0,phase:'高位回落',condition:'收盘先高出 250 日均线至少 50%，再从此后的最高收盘回落至少 10%',action:'下个交易日考虑一次性退出本策略的 ETF 持仓，已空仓则等待。'},
   waiting:{label:'样本不足',fraction:null,phase:'等待数据',condition:'不足 250 个交易日',action:'暂不生成操作建议。'}
 };
 
@@ -17,13 +16,26 @@ export function awaitingClose(asOf,now=Date.now()){
   return asOf<due.toISOString().slice(0,10);
 }
 
-// Use integer hundredths of an index point so exact thresholds are inclusive.
-export function classify(cents,sum60,sum250) {
+// Use hundredths of an index point for exact comparisons. Keep past snapshots
+// immutable so later highs and recovery days cannot change an earlier signal.
+export function classify(date,cents,sum250,previous){
   const scaled=cents*250*100;
-  if(scaled>=135*sum250)return 'trim';
-  if(scaled>=120*sum250)return 'pause';
-  if(scaled<=80*sum250 && cents*60<sum60)return 'half';
-  return 'normal';
+  if(previous?.state==='exit'){
+    const recoveryDays=scaled<=110*sum250?previous.recoveryDays+1:0;
+    if(recoveryDays<5)return {state:'exit',recoveryDays,watch:previous.watch};
+    return {state:'normal',event:'resume',recoveryDays};
+  }
+
+  let watch=previous?.watch;
+  if(!watch && scaled>=150*sum250)watch={start:date,peakDate:date,peakCents:cents};
+  if(watch){
+    if(cents>watch.peakCents)watch={...watch,peakDate:date,peakCents:cents};
+    // A fast fall can cross both the exit and the ordinary buy thresholds.
+    if(cents*100<=watch.peakCents*90)return {state:'exit',event:'exit',recoveryDays:0,watch};
+    if(scaled<120*sum250)watch=null;
+  }
+  const state=scaled>=135*sum250?'trim':scaled>=120*sum250?'pause':'normal';
+  return watch?{state,watch}:{state};
 }
 
 export function contributionHistory(archive,asOf=archive.rows.at(-1)[0]){
@@ -37,14 +49,19 @@ export function contributionHistory(archive,asOf=archive.rows.at(-1)[0]){
     const count=closes.length;
     sum60+=cents-(closes.at(-61)??0);
     sum250+=cents-(closes.at(-251)??0);
-    const state=count<250?'waiting':classify(cents,sum60,sum250);
+    const decision=count<250?{state:'waiting'}:classify(date,cents,sum250,previous);
+    const {state,event}=decision;
     const {label,fraction}=planRules[state];
+    const operation=event==='resume'?'恢复定投':event==='exit'?'清仓一次':state==='exit'?'维持空仓':label;
     const since=previous?.state===state?previous.since:date;
     const ma60=count>=60?sum60/6000:null;
     const ma250=count>=250?sum250/25000:null;
-    const signal={date,close,count,state,label,fraction,since,ma60,ma250,
+    const signal={date,close,count,...decision,label,operation,fraction,since,ma60,ma250,
       deviation:ma250==null?null:close/ma250-1,
       drawdown:ma250==null?null:cents/Math.max(...closes.slice(-250))-1};
+    // The displayed trigger is the largest two-decimal close that qualifies.
+    if(state==='exit')signal.recoveryLevel=Math.floor(sum250*110/(250*100))/100;
+    else if(decision.watch)signal.exitLevel=Math.floor(decision.watch.peakCents*90/100)/100;
     history.set(date,signal);
     previous=signal;
   }
