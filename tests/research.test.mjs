@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {validate,toBars,exchangeBars,endOfDay,skipClosedDay,sseTarget,mergeBars,coversSessions} from '../scripts/feeds.mjs';
 import {timeline} from '../docs/assets/chart.js';
-import {classify,planRules,contributionHistory,awaitingClose,periodReplay} from '../docs/assets/strategy.js';
+import {planRules,contributionHistory,awaitingClose,periodReplay} from '../docs/assets/strategy.js';
 import {aggregate,study,bucket,shiftMonth,runs,swings} from '../docs/assets/research.js';
 
 const archive=JSON.parse(fs.readFileSync('data/source/daily.json','utf8'));
@@ -165,12 +165,12 @@ test('single candle replay uses its own cutoff, not the last signal change or th
     }
   }
   const jun=views.month.rows.find(r=>r.label==='2026-06');
-  assert.deepEqual(periodReplay(jun,signals),{state:'trim',label:'考虑减仓',fraction:0});
+  assert.deepEqual(periodReplay(jun,signals),{state:'trim',label:'高位跟踪',fraction:0});
   const mid=study(archive,'2026-06-12').month.rows.at(-1);
-  assert.equal(periodReplay(mid,signals).label,'暂停定投');
+  assert.equal(periodReplay(mid,signals).label,'高位跟踪');
   const last=views.month.rows.at(-1);
   assert.equal(periodReplay(last,signals,sample).label,'待更新');
-  assert.equal(periodReplay(jun,signals,sample).label,'考虑减仓');
+  assert.equal(periodReplay(jun,signals,sample).label,'高位跟踪');
   assert.equal(periodReplay(timeline(views.year.rows,'year')[0],signals),null);
   assert.equal(periodReplay(views.year.rows[0],signals).label,'样本不足');
 });
@@ -322,104 +322,4 @@ test('show prior signals as pending only once a new weekday close is due in Chin
   assert.equal(after('2026-12-28T07:59:59Z'),false);
   assert.equal(after('2026-12-28T08:00:00Z'),true);
   assert.equal(after('2027-01-02T08:00:00Z'),true);
-});
-
-// Synthetic daily signals use a constant 100-point MA250.
-const decision=(price,previous,date='day')=>classify(date,Math.round(price*100),100*100*250,previous);
-
-test('budget fractions are either full or zero after warm-up and ordinary declines do not liquidate',()=>{
-  assert.deepEqual(Object.keys(planRules),['normal','pause','trim','exit','waiting']);
-  assert.equal(decision(135).state,'trim');
-  assert.equal(decision(134.99).state,'pause');
-  assert.equal(decision(120).state,'pause');
-  assert.equal(decision(119.99).state,'normal');
-  assert.equal(decision(80).state,'normal');
-  assert.equal(decision(55,decision(149.99)).state,'normal');
-  assert.equal(planRules.normal.fraction,1);
-  for(const state of ['pause','trim','exit'])assert.equal(planRules[state].fraction,0);
-});
-
-test('exit needs an extreme close then a 10% decline from the running high, with no future data',()=>{
-  const watch=decision(150,undefined,'a');
-  assert.equal(watch.state,'trim');
-  const higher=decision(160,watch,'b');
-  assert.equal(watch.watch.peakCents,15000);
-  assert.deepEqual(higher.watch,{start:'a',peakDate:'b',peakCents:16000});
-  const justAbove=decision(144.01,higher);
-  assert.equal(justAbove.state,'trim');
-  const trigger=decision(144,justAbove);
-  assert.equal(trigger.event,'exit');
-  assert.equal(trigger.state,'exit');
-  assert.equal(trigger.recoveryDays,0);
-  assert.equal(decision(100,watch).state,'exit');
-});
-
-test('if the average catches up first, the old high can no longer trigger a sale',()=>{
-  const watch=decision(150);
-  const cooled=classify('b',14600,125*100*250,watch);
-  assert.equal(cooled.state,'normal');
-  assert.ok(!cooled.watch);
-  assert.equal(decision(100,cooled).state,'normal');
-});
-
-test('an exit is a single event followed by five qualifying closes, with a reset on any miss',()=>{
-  let last=decision(135,decision(150));
-  assert.equal(last.event,'exit');
-  for(const [price,streak] of [[110,1],[109,2],[110.01,0],[150,0],[110,1],[110,2],[110,3],[110,4]]){
-    last=decision(price,last);
-    assert.equal(last.state,'exit');
-    assert.equal(last.event,undefined);
-    assert.equal(last.recoveryDays,streak);
-  }
-  last=decision(110,last);
-  assert.deepEqual(last,{state:'normal',event:'resume',recoveryDays:5});
-  assert.deepEqual(decision(105,last),{state:'normal'});
-});
-
-test('archived exit history separates one-off operations from waiting for the next contribution',()=>{
-  const history=contributionHistory(archive,sample);
-  const transitions=[...history.values()].filter(s=>s.event).map(s=>[s.date,s.event]);
-  assert.deepEqual(transitions,[
-    ['2013-10-25','exit'],['2014-04-28','resume'],
-    ['2015-06-18','exit'],['2015-08-27','resume'],
-    ['2020-08-20','exit'],['2021-03-12','resume']
-  ]);
-  const first=history.get('2020-08-20'),next=history.get('2020-08-21');
-  assert.equal(history.get('2020-07-13').exitLevel,2600.48);
-  assert.equal(history.get('2021-03-11').recoveryLevel,2827.58);
-  assert.equal(first.operation,'清仓一次');
-  assert.equal(first.since,first.date);
-  assert.equal(first.label,'清仓');
-  assert.equal(next.operation,'维持空仓');
-  assert.equal(next.fraction,0);
-  assert.equal(next.since,first.date);
-  assert.equal(history.get('2021-03-11').recoveryDays,4);
-  assert.equal(history.get('2021-03-12').fraction,1);
-  assert.equal(history.get('2021-03-12').operation,'恢复定投');
-  assert.equal(history.get('2021-03-15').operation,'正常定投');
-});
-
-test('signals use only past daily closes and exclude the index base day',()=>{
-  const signals=contributionHistory(archive,sample);
-  assert.equal(signals.size,4025);
-  const first=signals.get('2010-06-01');
-  assert.equal(first.count,1);
-  assert.equal(first.fraction,null);
-  assert.equal(first.ma250,null);
-  assert.equal(signals.get(archive.rows[249][0]).state,'waiting');
-  assert.notEqual(signals.get(archive.rows[250][0]).state,'waiting');
-  const last=signals.get(sample);
-  assert.equal(last.state,'normal');
-  assert.equal(last.since,'2026-07-10');
-  near(last.ma60,2511.026);
-  near(last.ma250,3293.94048);
-  near(last.deviation,2189.33/3293.94048-1);
-  near(last.drawdown,2189.33/4371.99-1);
-  for(const [date,state] of [['2026-06-30','trim'],['2026-07-09','pause'],['2026-10-19','normal'],['2026-10-20','normal'],['2015-03-23','trim'],['2015-06-18','exit'],['2020-08-21','exit'],['2021-03-12','normal']]){
-    const past=contributionHistory(archive,date);
-    assert.equal(past.get(date).state,state);
-    assert.deepEqual(past.get(date),signals.get(date));
-    assert.ok(!past.has(sample));
-    assert.deepEqual(past.get(date),contributionHistory({rows:archive.rows.filter(r=>r[0]<=date)}).get(date));
-  }
 });

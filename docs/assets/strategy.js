@@ -1,10 +1,12 @@
-// Fractions apply to a scheduled purchase, never to existing holdings.
-export const planRules = {
-  normal:{label:'正常定投',fraction:1,phase:'常规定投区间',condition:'收盘低于 250 日均线的 120%，且不在空仓等待期',action:'下个定投日按原预算投入 100%，不补投此前留存的现金。'},
-  pause:{label:'暂停定投',fraction:0,phase:'偏高',condition:'收盘比 250 日均线高 20% 至不足 35%',action:'本期暂停新增，保留预算。已有仓位按原计划管理。'},
-  trim:{label:'考虑减仓',fraction:0,phase:'大幅偏高',condition:'收盘比 250 日均线高至少 35%',action:'暂停新增。仅当 ETF 仓位超过预设上限时，考虑调回目标比例。'},
-  exit:{label:'清仓',fraction:0,phase:'高位回落',condition:'收盘先高出 250 日均线至少 50%，再从此后的最高收盘回落至少 10%',action:'下个交易日考虑一次性退出本策略的 ETF 持仓，已空仓则等待。'},
-  waiting:{label:'样本不足',fraction:null,phase:'等待数据',condition:'不足 250 个交易日',action:'暂不生成操作建议。'}
+// Limits apply to 399006 index points, never to the ETF's quoted unit price.
+export const entryCaps=[2200,2000];
+export const defaultCap=entryCaps[0];
+export const planRules={
+  normal:{label:'正常定投',condition:'连续两天收盘均在买入上限内，不高于 250 日均线的 110%，且不低于 10 日均线',action:'若本月尚未定投，下一交易日可按本月预算投入一次，开盘超限则等待。'},
+  pause:{label:'暂停定投',condition:'点位超限、相对位置偏高或企稳不足两天',action:'本期保留现金，等买入条件满足。'},
+  trim:{label:'考虑减仓',condition:'收盘高出 250 日均线至少 20%，且距近 250 日最高收盘不超过 10%',action:'暂停新增。有持仓时，下个交易日可考虑减去本策略份额的三分之一。'},
+  exit:{label:'清仓',condition:'减仓提醒后，收盘从本轮最高收盘回落至少 8%',action:'下个交易日考虑退出本策略剩余 ETF 份额。已空仓无需操作。'},
+  waiting:{label:'样本不足',condition:'不足 250 个交易日',action:'暂不生成操作建议。'}
 };
 
 // The browser has no forward holiday calendar. Flag a missing weekday close as
@@ -16,26 +18,35 @@ export function awaitingClose(asOf,now=Date.now()){
   return asOf<due.toISOString().slice(0,10);
 }
 
-// Use hundredths of an index point for exact comparisons. Keep past snapshots
-// immutable so later highs and recovery days cannot change an earlier signal.
-export function classify(date,cents,sum250,previous){
+// Prices and sums use hundredths of a point. Test conditions before rounding.
+export function classify({date,cents,sum10,sum250,peak250,priorPeak,cap},previous){
   const scaled=cents*250*100;
-  if(previous?.state==='exit'){
-    const recoveryDays=scaled<=110*sum250?previous.recoveryDays+1:0;
-    if(recoveryDays<5)return {state:'exit',recoveryDays,watch:previous.watch};
-    return {state:'normal',event:'resume',recoveryDays};
-  }
-
+  const inBudget=cents<=cap*100;
+  const cool=scaled<=110*sum250;
+  const stable=cents*10>=sum10;
+  const reason=!inBudget?'cap':!cool?'premium':!stable?'trend':'confirm';
+  const confirmation=reason==='confirm'?Math.min(2,(previous?.confirmation??0)+1):0;
+  const hot=scaled>=120*sum250 && cents*100>=90*peak250;
+  // A risk signal is relevant to holders only. After an exit allow a new risk
+  // cycle only on a fresh 250-session high or after an actual buy window.
+  const flatSince=previous?.flatSince;
   let watch=previous?.watch;
-  if(!watch && scaled>=150*sum250)watch={start:date,peakDate:date,peakCents:cents};
   if(watch){
     if(cents>watch.peakCents)watch={...watch,peakDate:date,peakCents:cents};
-    // A fast fall can cross both the exit and the ordinary buy thresholds.
-    if(cents*100<=watch.peakCents*90)return {state:'exit',event:'exit',recoveryDays:0,watch};
-    if(scaled<120*sum250)watch=null;
+    if(cents*100<=watch.peakCents*92){
+      return {state:'exit',event:'exit',confirmation:0,reason:'drawdown',
+        flatSince:flatSince??date,exitFrom:watch};
+    }
+    if(!cool)return {state:'trim',reason:'watch',watch,flatSince,confirmation:0};
   }
-  const state=scaled>=135*sum250?'trim':scaled>=120*sum250?'pause':'normal';
-  return watch?{state,watch}:{state};
+  if(hot && (!flatSince || cents>priorPeak)){
+    watch={start:date,peakDate:date,peakCents:cents};
+    return {state:'trim',event:'trim',reason:'high',watch,flatSince,confirmation:0};
+  }
+  if(confirmation===2){
+    return {state:'normal',reason:'ready',confirmation,...(flatSince?{event:'resume'}:{})};
+  }
+  return {state:'pause',reason,flatSince,confirmation};
 }
 
 // A candle ends on its last actual trading day, including during a partial period.
@@ -46,30 +57,36 @@ export function periodReplay(row,signals,pendingDate){
   return {state,label:operation??label,fraction};
 }
 
-export function contributionHistory(archive,asOf=archive.rows.at(-1)[0]){
-  const history=new Map();
-  const closes=[];
-  let sum60=0,sum250=0,previous;
+export function contributionHistory(archive,asOf=archive.rows.at(-1)[0],cap=defaultCap){
+  if(!entryCaps.includes(cap))throw Error('无效的买入上限');
+  const history=new Map(),closes=[];
+  let sum10=0,sum60=0,sum250=0,previous;
   for(const [date,,,,close] of archive.rows.slice(1)){
     if(date>asOf)break;
     const cents=Math.round(close*100);
     closes.push(cents);
     const count=closes.length;
+    sum10+=cents-(closes.at(-11)??0);
     sum60+=cents-(closes.at(-61)??0);
     sum250+=cents-(closes.at(-251)??0);
-    const decision=count<250?{state:'waiting'}:classify(date,cents,sum250,previous);
-    const {state,event}=decision;
-    const {label,fraction}=planRules[state];
-    const operation=event==='resume'?'恢复定投':event==='exit'?'清仓一次':state==='exit'?'维持空仓':label;
+    const peak250=count>=250?Math.max(...closes.slice(-250)):null;
+    const priorPeak=previous?.peak250Cents;
+    const decision=count<250?{state:'waiting',reason:'history',confirmation:0}:
+      classify({date,cents,sum10,sum250,peak250,priorPeak,cap},previous);
+    const {state,event,watch}=decision;
+    const {label}=planRules[state];
+    const fraction=state==='waiting'?null:state==='normal'?1:0;
+    const operation=event==='resume'?'恢复定投':event==='exit'?'清仓提醒':event==='trim'?'减仓提醒':
+      state==='trim'?'高位跟踪':state==='pause' && decision.flatSince?'空仓等待':label;
     const since=previous?.state===state?previous.since:date;
+    const ma10=count>=10?sum10/1000:null;
     const ma60=count>=60?sum60/6000:null;
     const ma250=count>=250?sum250/25000:null;
-    const signal={date,close,count,...decision,label,operation,fraction,since,ma60,ma250,
-      deviation:ma250==null?null:close/ma250-1,
-      drawdown:ma250==null?null:cents/Math.max(...closes.slice(-250))-1};
-    // The displayed trigger is the largest two-decimal close that qualifies.
-    if(state==='exit')signal.recoveryLevel=Math.floor(sum250*110/(250*100))/100;
-    else if(decision.watch)signal.exitLevel=Math.floor(decision.watch.peakCents*90/100)/100;
+    const signal={date,close,count,cap,...decision,label,operation,fraction,since,ma10,ma60,ma250,
+      peak250Cents:peak250, deviation:ma250==null?null:close/ma250-1,
+      drawdown:peak250==null?null:cents/peak250-1,
+      buyCeiling:ma250==null?null:Math.min(cap,Math.floor(sum250*110/25000)/100)};
+    if(watch)signal.exitLevel=Math.floor(watch.peakCents*92/100)/100;
     history.set(date,signal);
     previous=signal;
   }

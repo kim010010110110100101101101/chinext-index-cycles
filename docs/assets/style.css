@@ -247,7 +247,19 @@ input[type=checkbox] {accent-color:#3269e6;margin:0;width:15px;height:15px}
 
 .plan {position:relative;margin-top:16px;padding:17px 24px}
 .plan-row,.plan-head {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.plan-row {justify-content:space-between}
+.plan-row {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:clamp(16px,3vw,52px)}
+.cap-picker {font-size:12px;color:var(--muted)}
+.cap-picker .switch {height:34px;width:max-content;margin-top:5px}
+.cap-picker button {padding:0 10px}
+.backtest {margin:14px 0 0}
+.plan details h2 {font-size:15px}
+#comparison {margin-bottom:18px;padding-bottom:15px;border-bottom:1px solid var(--border)}
+#comparison .scroll {margin-top:8px}
+#comparison :is(th,td):first-child {position:sticky;left:0;text-align:left;background:#f5f7fb}
+#comparison td:first-child {background:white}
+#comparison .selected td:first-child {background:#f5f8fe;color:var(--blue);font-weight:600}
+.plan details .note {margin-top:8px}
+.plan-cell[data-state="trim"] {color:#b63740}
 .plan-head h2 {font-size:16px}
 .plan-head small,.verdict>small {font-size:12px}
 .flag {color:#2156bd;background:#eaf1ff;padding:4px 10px;border-radius:6px;font-size:13px}
@@ -280,7 +292,7 @@ input[type=checkbox] {accent-color:#3269e6;margin:0;width:15px;height:15px}
 .plan-cell {color:#435e89;font-size:13px}
 [data-state="exit"] .flag {color:#fff;background:#983149}
 .plan-cell[data-state="exit"] {color:#983149;font-weight:600}
-.exit-history {padding:12px 16px;border-radius:9px;background:#f5f7fb;margin-top:12px;font-size:13px}
+.exit-history {max-height:305px;overflow:auto;padding:12px 16px;border-radius:9px;background:#f5f7fb;margin-top:12px;font-size:13px}
 .exit-history small {font-size:12px;margin-left:12px}
 .exit-history>div {display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap}
 .exit-history span {color:var(--muted)}
@@ -295,7 +307,8 @@ input[type=checkbox] {accent-color:#3269e6;margin:0;width:15px;height:15px}
 }
 @media(max-width:1000px){
  .plan {margin-top:12px}
- .plan-row {display:grid;gap:14px}
+ .plan-row {grid-template-columns:minmax(0,1fr) auto;gap:14px}
+ .plan-stats {grid-column:1/-1}
  .plan-stats {text-align:left;grid-template-columns:repeat(4,1fr);padding:0;gap:10px}
  .plan details:not([open]) summary {position:static;margin-top:12px}
  .state-replay {padding-right:0;gap:12px;font-size:12px}
@@ -312,7 +325,10 @@ input[type=checkbox] {accent-color:#3269e6;margin:0;width:15px;height:15px}
  .plan-stats {grid-template-columns:repeat(2,1fr);font-size:11px;gap:6px 12px}
  .plan-stats b {font-size:14px;margin-top:0}
  .plan-stats>div {display:flex;align-items:baseline;justify-content:space-between;gap:5px;flex-wrap:wrap}
- .plan-row {gap:9px}
+ .plan-row {grid-template-columns:minmax(0,1fr);gap:9px}
+ .cap-picker {display:flex;align-items:center;gap:12px}
+ .cap-picker .switch {margin-top:0}
+ .cap-picker button {padding:0 12px}
  .plan details:not([open]) summary {margin-top:8px}
  .state-replay {margin-top:10px;padding-top:9px;display:grid;grid-template-rows:20px 27px 20px;gap:4px}
  .replay-title,.replay-values {display:flex;align-items:baseline;gap:12px}

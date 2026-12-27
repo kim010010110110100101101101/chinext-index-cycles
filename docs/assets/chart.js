@@ -150,6 +150,9 @@ export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{},onPeriod=
       showPeriod(bounds()[1]);
     }
     function sync(){
+      // Resizing can clamp scrollLeft before ResizeObserver paints the new scale.
+      // Keep the prior position until the viewport and scale agree again.
+      if(!scroller.isConnected || el.clientWidth!==w)return;
       const pos=clamp(scroller.scrollLeft,0,travel);
       if(before){
         const size=clamp(gap*step-pos,0,view);

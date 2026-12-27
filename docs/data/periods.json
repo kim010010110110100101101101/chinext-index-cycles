@@ -6,16 +6,64 @@
     "date": "2026-12-25",
     "close": 2189.33,
     "count": 4025,
-    "state": "normal",
-    "label": "正常定投",
-    "operation": "正常定投",
-    "fraction": 1,
-    "since": "2026-07-10",
+    "cap": 2200,
+    "state": "pause",
+    "reason": "trend",
+    "flatSince": "2025-10-14",
+    "confirmation": 0,
+    "label": "暂停定投",
+    "operation": "空仓等待",
+    "fraction": 0,
+    "since": "2026-07-03",
+    "ma10": 2302.073,
     "ma60": 2511.026,
     "ma250": 3293.94048,
+    "peak250Cents": 437199,
     "deviation": -0.3353462173,
-    "drawdown": -0.4992371895
+    "drawdown": -0.4992371895,
+    "buyCeiling": 2200
   },
+  "monthlyComparison": [
+    {
+      "cap": null,
+      "first": "2011-07-01",
+      "last": "2026-12-25",
+      "months": 186,
+      "buys": 186,
+      "sales": 0,
+      "lastExit": null,
+      "paid": 186000,
+      "cash": 0,
+      "value": 245627.316638346,
+      "drawdown": -0.6973997112
+    },
+    {
+      "cap": 2200,
+      "first": "2011-07-01",
+      "last": "2026-12-25",
+      "months": 186,
+      "buys": 83,
+      "sales": 10,
+      "lastExit": "2025-10-15",
+      "paid": 186000,
+      "cash": 205376.4920438037,
+      "value": 205376.4920438037,
+      "drawdown": -0.3234881675
+    },
+    {
+      "cap": 2000,
+      "first": "2011-07-01",
+      "last": "2026-12-25",
+      "months": 186,
+      "buys": 68,
+      "sales": 10,
+      "lastExit": "2025-10-15",
+      "paid": 186000,
+      "cash": 205816.1089682864,
+      "value": 205816.1089682864,
+      "drawdown": -0.3234881675
+    }
+  ],
   "views": {
     "day": {
       "rows": [

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import {validate} from './feeds.mjs';
 import {study,startYear} from '../docs/assets/research.js';
 import {contributionHistory} from '../docs/assets/strategy.js';
+import {comparePlans} from '../docs/assets/compare.js';
 
 const read=path=>fs.readFileSync(path,'utf8').replaceAll('\r\n','\n');
 const save=(path,body)=>fs.writeFileSync(path,body.replaceAll('\r\n','\n'));
@@ -12,12 +13,13 @@ const archive=JSON.stringify({...source,status});
 save('docs/data/archive.json',archive+'\n');
 const views=study(source);
 const contribution=contributionHistory(source).get(status.asOf);
+const monthlyComparison=comparePlans(source);
 if(process.env.GITHUB_STEP_SUMMARY){
   fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,`创业板 ETF 定投参考 · ${status.asOf} · ${contribution.operation} · 自 ${contribution.since} 起\n`);
 }
-save('docs/data/periods.json',JSON.stringify({code:source.code,asOf:status.asOf,startYear,contribution,views},
+save('docs/data/periods.json',JSON.stringify({code:source.code,asOf:status.asOf,startYear,contribution,monthlyComparison,views},
   (k,x)=>typeof x==='number'?Number(x.toFixed(10)):x,2)+'\n');
-const js=['research','strategy','chart','app'].map(name=>read('docs/assets/'+name+'.js')
+const js=['research','strategy','compare','chart','app'].map(name=>read('docs/assets/'+name+'.js')
   .replace(/^import .*;$/gm,'').replace(/^export /gm,'')).join('\n');
 // Keep the UI and strategy in the same HTML response. A previously cached
 // module must not be reused with a newer dashboard or a different ruleset.
