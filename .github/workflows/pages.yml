@@ -1,0 +1,58 @@
+name: Refresh and publish
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '13 14 * * *'
+    - cron: '35 1 * * 1-5'
+    - cron: '35 4 * * 1-5'
+
+permissions:
+  contents: read
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Refresh quotes and dividends
+        id: refresh
+        if: github.event_name != 'push' || contains(github.event.head_commit.message, '[refresh-data]')
+        run: node scripts/refresh.mjs
+      - run: npm run build
+      - run: npm test
+      - name: Save verified changes
+        if: steps.refresh.outcome == 'success'
+        run: |
+          git add data/source docs/data 创业板与红利轮动_展示页.html
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "data: refresh $(TZ=Asia/Shanghai date +%F)"
+            git push
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
