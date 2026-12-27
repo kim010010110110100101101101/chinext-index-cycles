@@ -1,9 +1,9 @@
 import fs from 'node:fs';
-import {base,code,calendar,east,tencent,validate,mergeBars} from './feeds.mjs';
+import {firstSession,code,calendar,east,tencent,validate,mergeBars} from './feeds.mjs';
 
 const path='data/source/daily.json';
 const old=fs.existsSync(path)?validate(JSON.parse(fs.readFileSync(path,'utf8'))):null;
-const from=old?.rows.at(-25)?.[0]??base;
+const from=old?.rows.at(-25)?.[0]??firstSession;
 const {sessions,name}=await calendar(new Date(),from);
 const until=sessions.at(-1);
 if (sessions[0]!==from || !until || (old && old.rows.at(-1)[0]>until)) throw Error('交易日历不全或过期');

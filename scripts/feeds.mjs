@@ -1,5 +1,7 @@
 export const code = '399006';
-export const base = '2016-12-30';
+// SZSE 399006 uses a base value, not an OHLC trading session.
+export const baseRow = ['2010-05-31',null,null,null,1000];
+export const firstSession = '2010-06-01';
 const symbol = code => (code.startsWith('3') ? 'sz' : 'sh') + code;
 const browser = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36';
 
@@ -102,8 +104,12 @@ export async function calendar(now, from) {
   let sessions=sh.value;
   let name='新浪上证指数';
   if (!sessions?.length || sessions[0]!==from || (expected && sessions.at(-1)!==expected)) {
-    sessions=[...(await tencent('000001',from,expected??until)).keys()].sort();
-    name='腾讯上证指数';
+    name='东方财富上证指数';
+    const closes=await east('000001',from,expected??until).catch(()=>{
+      name='腾讯上证指数';
+      return tencent('000001',from,expected??until);
+    });
+    sessions=[...closes.keys()].sort();
   }
   if (expected && sessions.at(-1)!==expected) throw Error('交易所与行情最新日期不一致');
   if (!expected) {
@@ -125,10 +131,10 @@ function validBar(values) {
     high>=Math.max(open,close) && low<=Math.min(open,close);
 }
 export function validate(data) {
-  if (data.code!==code || data.rows[0]?.[0]!==base || data.rows[1]?.[0]!=='2017-01-03')
+  if (data.code!==code || data.rows[0]?.length!==5 || baseRow.some((v,i)=>data.rows[0][i]!==v) || data.rows[1]?.[0]!==firstSession)
     throw Error('指数代码、基准日或起始日不一致');
-  let previous;
-  for (const row of data.rows) {
+  let previous=data.rows[0];
+  for (const row of data.rows.slice(1)) {
     const [date,...values]=row;
     if (!/^\d{4}-\d\d-\d\d$/.test(date) || new Date(date).toISOString().slice(0,10)!==date ||
         [0,6].includes(new Date(date).getUTCDay()) || (previous && previous[0]>=date)) throw Error('交易日异常 '+date);
@@ -139,7 +145,7 @@ export function validate(data) {
 }
 export function mergeBars(old,sessions,bars,secondary) {
   const from=sessions[0];
-  const rows=(old?.rows??[]).filter(r=>r[0]<from);
+  const rows=(old?.rows??[baseRow]).filter(r=>r[0]<from);
   const previous=new Map(old?.rows.map(row=>[row[0],row]));
   for (const date of sessions) {
     if (!bars.has(date)) throw Error('缺少行情 '+date);

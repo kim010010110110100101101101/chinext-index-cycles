@@ -11,82 +11,167 @@ export function spark(rows) {
   const path=values.map((v,i)=>(i?'L':'M')+(i*112/(values.length-1)).toFixed(1)+' '+(36-32*(v-lo)/span).toFixed(1)).join(' ');
   return `<svg class="spark" aria-hidden="true" viewBox="-2 0 116 42" preserveAspectRatio="none"><path d="${path} L112 42H0Z" fill="currentColor" opacity=".08"/><path d="${path}" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
 }
-function draw(el,rows,mode,showMA) {
-  const w=el.clientWidth,h=el.clientHeight;
-  if (!w || !h || !rows.length) return;
-  const compact=w<500, left=compact?44:58, right=w-12, top=12,bottom=h-30;
-  const n=rows.length, step=(right-left)/n;
-  const x=i=>left+(i+.5)*step;
-  const keys=showMA?['ma5','ma10']:[];
-  if (mode==='line') keys.unshift('close');
-  const values=rows.flatMap(r=>[r.high,r.low,...keys.map(k=>r[k])]).filter(v=>v!=null);
-  const low=Math.min(...values),high=Math.max(...values);
-  const target=(high-low||10)/5;
-  const magnitude=10**Math.floor(Math.log10(target));
-  const unit=[1,1.5,2,2.5,3,4,5,6,8,10].find(v=>v*magnitude>=target)*magnitude;
-  let min=Math.floor(low/unit)*unit,max=Math.ceil(high/unit)*unit;
-  if (min===max) {min-=unit;max+=unit;}
-  const y=v=>top+(max-v)/(max-min)*(bottom-top);
-  const line=(a,b,c,d,color,dash='')=>`<line x1="${a}" y1="${b}" x2="${c}" y2="${d}" stroke="${color}" stroke-dasharray="${dash}"/>`;
-  const text=(a,b,t,anchor='end')=>`<text text-anchor="${anchor}" x="${a}" y="${b}">${t}</text>`;
-  let svg='';
-  for(let i=0;i<=Math.round((max-min)/unit);i++){
-    const v=min+i*unit,yy=y(v);
-    svg+=line(left,yy,right,yy,'#e1e8f2','4 4')+text(left-9,yy+4,Number(v.toFixed(2)).toLocaleString('en-US'));
-  }
-  const labels=Math.min(n,compact?4:rows[0].short.length===4?10:7);
-  for(let i=0;i<labels;i++){
-    const j=labels===1?0:Math.round(i*(n-1)/(labels-1));
-    const xx=Math.max(left+10,Math.min(right-20,x(j)));
-    svg+=text(xx,h-6,rows[j].short,'middle');
-  }
-  if (mode==='candle') {
-    const width=Math.min(32,Math.max(2,step*.62));
-    rows.forEach((r,i)=>{
-      const xx=x(i), color=candleColor(r);
-      svg+=line(xx,y(r.high),xx,y(r.low),color);
-      svg+=`<rect x="${xx-width/2}" y="${y(Math.max(r.open,r.close))}" width="${width}" height="${Math.max(1.4,Math.abs(y(r.close)-y(r.open)))}" fill="${color}" rx=".7"/>`;
-    });
-  }
-  for(const key of keys){
-    const pts=rows.map((r,i)=>r[key]==null?'':x(i).toFixed(2)+','+y(r[key]).toFixed(2)).filter(Boolean);
-    if(!pts.length) continue;
-    if(key==='close') svg+=`<defs><linearGradient id="area" x2="0" y2="1"><stop stop-color="#487cff" stop-opacity=".15"/><stop offset="1" stop-color="#487cff" stop-opacity="0"/></linearGradient></defs><polygon fill="url(#area)" points="${x(0)},${bottom} ${pts.join(' ')} ${x(n-1)},${bottom}"/>`;
-    svg+=`<polyline points="${pts.join(' ')}" fill="none" stroke="${colors[key]}" stroke-width="${key==='close'?2.4:1.7}" stroke-linecap="round" stroke-linejoin="round"/>`;
-    if(key==='close'||pts.length===1) svg+=`<circle cx="${x(n-1)}" cy="${y(rows.at(-1)[key])}" r="3.5" fill="${colors[key]}"/>`;
-  }
-  const yy=y(rows.at(-1).close);
-  svg+=line(left,yy,right,yy,'#799ae8','3 4');
-  el.innerHTML=`<svg width="100%" height="100%" aria-hidden="true">${svg}<g class="focus"></g></svg><div class="tip" hidden></div>`;
-  const focus=el.querySelector('.focus'),tip=el.querySelector('.tip');
-  let index=n-1;
-  function show(i){
-    index=Math.max(0,Math.min(n-1,i));
-    const r=rows[index],xx=x(index);
-    focus.innerHTML=line(xx,top,xx,bottom,'#7990b2','4 3')+`<circle cx="${xx}" cy="${y(r.close)}" r="4" fill="#3568ec" stroke="white" stroke-width="1.6"/>`;
-    tip.innerHTML=`<b>${r.label}${r.partial?' · 未完结':''}</b>`+
-      (r.days>1?`<div>${r.from} 至 ${r.date}</div>`:'')+
-      [['开盘',num(r.open)],['最高',num(r.high)],['最低',num(r.low)],['收盘',num(r.close)],
-       ['涨跌',delta(r.change)+' / '+pct(r.rate)],['振幅',pct(r.amplitude,false)],
-       ...(showMA?[['MA5',num(r.ma5)],['MA10',num(r.ma10)]]:[])].map(([name,v])=>`<div>${name}<strong>${v}</strong></div>`).join('');
-    tip.hidden=false;
-    tip.style.left=Math.max(0,Math.min(w-tip.offsetWidth,xx>w*.55?xx-tip.offsetWidth-14:xx+14))+'px';
-  }
-  function hide(){tip.hidden=true;focus.innerHTML='';}
-  el.onpointermove=el.onpointerdown=e=>show(Math.floor((e.clientX-el.getBoundingClientRect().left-left)/step));
-  el.onpointerleave=e=>{if(e.pointerType!=='touch')hide();};
-  el.onblur=hide;
-  el.onkeydown=e=>{
-    if (e.key==='Escape') hide();
-    if (['ArrowLeft','ArrowRight'].includes(e.key)) {
-      e.preventDefault();
-      show(index+(e.key==='ArrowLeft'?-1:1));
-    }
-  };
+
+const clamp=(v,min,max)=>Math.min(max,Math.max(min,v));
+export function geometry(viewWidth,n,freq) {
+  const pitch={day:11,week:14,month:17,year:40}[freq];
+  const width=Math.max(viewWidth,n*pitch);
+  return {width,step:width/n,travel:width-viewWidth};
 }
-export function plot(rows,mode,showMA) {
-  const el=document.querySelector('.plot');
-  const paint=()=>draw(el,rows,mode,showMA);
+
+export function plot(rows,mode,showMA,freq,initial=1,remember=()=>{}) {
+  const el=document.querySelector('.plot'),nav=document.querySelector('.navigator');
+  const slider=nav.querySelector('.pan'),range=nav.querySelector('.shown');
+  const back=nav.querySelector('.earlier'),forward=nav.querySelector('.later'),end=nav.querySelector('.to-end');
+  const n=rows.length;
+  let fraction=initial,lastSize='';
+  function paint(){
+    const w=el.clientWidth,h=el.clientHeight;
+    if(!w || !h || !n || lastSize===w+'x'+h) return;
+    lastSize=w+'x'+h;
+    const compact=w<500,left=compact?44:58,top=12,bottom=h-30,view=w-left;
+    const {width,step,travel}=geometry(view,n,freq);
+    const x=i=>(i+.5)*step;
+    const keys=showMA?['ma5','ma10']:[];
+    if(mode==='line')keys.unshift('close');
+    // Keep the same y-axis while the time axis moves.
+    const values=rows.flatMap(r=>[r.high,r.low,...keys.map(k=>r[k])]).filter(v=>v!=null);
+    const low=Math.min(...values),high=Math.max(...values);
+    const target=(high-low||10)/5;
+    const magnitude=10**Math.floor(Math.log10(target));
+    const unit=[1,1.5,2,2.5,3,4,5,6,8,10].find(v=>v*magnitude>=target)*magnitude;
+    let min=Math.floor(low/unit)*unit,max=Math.ceil(high/unit)*unit;
+    if(min===max){min-=unit;max+=unit;}
+    const y=v=>top+(max-v)/(max-min)*(bottom-top);
+    const line=(a,b,c,d,color,dash='')=>`<line x1="${a}" y1="${b}" x2="${c}" y2="${d}" stroke="${color}" stroke-dasharray="${dash}"/>`;
+    const text=(a,b,t,anchor='end')=>`<text text-anchor="${anchor}" x="${a}" y="${b}">${t}</text>`;
+    let svg='',axis='';
+    for(let i=0;i<=Math.round((max-min)/unit);i++){
+      const v=min+i*unit,yy=y(v);
+      svg+=line(0,yy,width,yy,'#e1e8f2','4 4');
+      axis+=text(left-8,yy+4,Number(v.toFixed(2)).toLocaleString('en-US'));
+    }
+    const inset=freq==='year'?17:26;
+    const spacing=freq==='year'?40:(compact?73:100);
+    const labels=Math.min(n,Math.max(2,Math.floor(width/spacing)));
+    for(let i=0;i<labels;i++){
+      const j=labels===1?0:Math.round(i*(n-1)/(labels-1));
+      svg+=text(clamp(x(j),inset,width-inset),h-6,rows[j].short,'middle');
+    }
+    if(mode==='candle'){
+      const body=Math.min(32,Math.max(2,step*.62));
+      rows.forEach((r,i)=>{
+        const xx=x(i),color=candleColor(r);
+        svg+=line(xx,y(r.high),xx,y(r.low),color);
+        svg+=`<rect x="${xx-body/2}" y="${y(Math.max(r.open,r.close))}" width="${body}" height="${Math.max(1.4,Math.abs(y(r.close)-y(r.open)))}" fill="${color}" rx=".7"/>`;
+      });
+    }
+    for(const key of keys){
+      const pts=rows.map((r,i)=>r[key]==null?'':x(i).toFixed(2)+','+y(r[key]).toFixed(2)).filter(Boolean);
+      if(!pts.length) continue;
+      if(key==='close') svg+=`<defs><linearGradient id="area" x2="0" y2="1"><stop stop-color="#487cff" stop-opacity=".15"/><stop offset="1" stop-color="#487cff" stop-opacity="0"/></linearGradient></defs><polygon fill="url(#area)" points="${x(0)},${bottom} ${pts.join(' ')} ${x(n-1)},${bottom}"/>`;
+      svg+=`<polyline points="${pts.join(' ')}" fill="none" stroke="${colors[key]}" stroke-width="${key==='close'?2.4:1.7}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      if(key==='close'||pts.length===1)svg+=`<circle cx="${x(n-1)}" cy="${y(rows.at(-1)[key])}" r="3.5" fill="${colors[key]}"/>`;
+    }
+    const yy=y(rows.at(-1).close);
+    svg+=line(0,yy,width,yy,'#799ae8','3 4');
+    el.innerHTML=`<svg class="fixed-axis" width="${left}" height="${h}" aria-hidden="true">${axis}</svg>
+      <div class="viewport" tabindex="-1"><svg width="${width}" height="${h}" aria-hidden="true">${svg}<g class="focus"></g></svg></div>
+      <div class="tip" hidden></div>`;
+    const scroller=el.querySelector('.viewport'),focus=el.querySelector('.focus'),tip=el.querySelector('.tip');
+    const ticks=[...scroller.querySelectorAll('text')].map(node=>({node,x:+node.getAttribute('x')}));
+    let index=n-1,drag=null,tipScroll=0;
+    nav.hidden=!travel;
+    scroller.classList.toggle('movable',travel>0);
+    slider.max=travel;
+    slider.style.setProperty('--thumb',100*view/width+'%');
+    const bounds=()=>[
+      clamp(Math.floor(scroller.scrollLeft/step+.5),0,n-1),
+      clamp(Math.ceil((scroller.scrollLeft+view)/step-.5)-1,0,n-1)
+    ];
+    function hide(){tip.hidden=true;focus.innerHTML='';}
+    function sync(){
+      if(!travel)return;
+      const pos=clamp(scroller.scrollLeft,0,travel);
+      for(const t of ticks){
+        t.node.style.visibility=t.x-pos<inset-1 || t.x-pos>view-inset+1?'hidden':'visible';
+      }
+      fraction=pos/travel;
+      remember(fraction);
+      slider.value=pos;
+      back.disabled=pos<.5;
+      end.disabled=forward.disabled=pos>=travel-.5;
+      const [a,b]=bounds();
+      range.textContent=rows[a].label+' — '+rows[b].label;
+      slider.setAttribute('aria-valuetext',range.textContent);
+      if(!tip.hidden && scroller.scrollLeft!==tipScroll)hide();
+    }
+    function seek(offset){
+      scroller.scrollLeft=clamp(offset,0,travel);
+      sync();
+    }
+    scroller.onscroll=sync;
+    seek(fraction*travel);
+    back.onclick=()=>seek(scroller.scrollLeft-view+step);
+    forward.onclick=()=>seek(scroller.scrollLeft+view-step);
+    end.onclick=()=>seek(travel);
+    slider.oninput=()=>seek(Number(slider.value));
+    function show(i){
+      index=clamp(i,0,n-1);
+      const r=rows[index],xx=x(index);
+      tipScroll=scroller.scrollLeft;
+      focus.innerHTML=line(xx,top,xx,bottom,'#7990b2','4 3')+`<circle cx="${xx}" cy="${y(r.close)}" r="4" fill="#3568ec" stroke="white" stroke-width="1.6"/>`;
+      tip.innerHTML=`<b>${r.label}${r.inaugural?' · 发布首期':r.partial?' · 未完结':''}</b>`+
+        (r.days>1?`<div>${r.from} 至 ${r.date}</div>`:'')+
+        [['开盘',num(r.open)],['最高',num(r.high)],['最低',num(r.low)],['收盘',num(r.close)],
+         ['涨跌',delta(r.change)+' / '+pct(r.rate)],['振幅',pct(r.amplitude,false)],
+         ...(showMA?[['MA5',num(r.ma5)],['MA10',num(r.ma10)]]:[])].map(([name,v])=>`<div>${name}<strong>${v}</strong></div>`).join('');
+      tip.hidden=false;
+      const local=left+xx-tipScroll;
+      tip.style.left=clamp(local>w*.55?local-tip.offsetWidth-14:local+14,0,w-tip.offsetWidth)+'px';
+    }
+    const pick=e=>show(Math.floor((e.clientX-scroller.getBoundingClientRect().left+scroller.scrollLeft)/step));
+    // Browsers handle touch scrolling, including momentum. Mouse drags use pointer capture.
+    scroller.onpointerdown=e=>{
+      if(!e.isPrimary || e.button!==0)return;
+      hide();
+      drag={id:e.pointerId,x:e.clientX,y:e.clientY,pos:scroller.scrollLeft,moved:false};
+      scroller.setPointerCapture(e.pointerId);
+    };
+    scroller.onpointermove=e=>{
+      if(!drag){if(e.pointerType==='mouse')pick(e);return;}
+      if(drag.id!==e.pointerId)return;
+      const dx=e.clientX-drag.x;
+      if(Math.hypot(dx,e.clientY-drag.y)>4)drag.moved=true;
+      if(drag.moved && travel && e.pointerType!=='touch'){
+        scroller.classList.add('dragging');
+        seek(drag.pos-dx);
+      }
+    };
+    function release(){
+      drag=null;
+      scroller.classList.remove('dragging');
+    }
+    scroller.onpointerup=e=>{
+      if(drag?.id!==e.pointerId)return;
+      if(!drag.moved)pick(e);
+      release();
+    };
+    scroller.onpointercancel=scroller.onlostpointercapture=release;
+    scroller.onpointerleave=e=>{if(e.pointerType!=='touch')hide();};
+    el.onfocusout=hide;
+    el.onkeydown=e=>{
+      if(e.key==='Escape')hide();
+      if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+      e.preventDefault();
+      const [a,b]=bounds();
+      const origin=tip.hidden?(e.key==='ArrowLeft'?b:a):index;
+      const i=e.key==='Home'?0:e.key==='End'?n-1:clamp(origin+(e.key==='ArrowLeft'?-1:1),0,n-1);
+      if(i*step<scroller.scrollLeft)seek(i*step);
+      else if((i+1)*step>scroller.scrollLeft+view)seek((i+1)*step-view);
+      show(i);
+    };
+  }
   const observer=new ResizeObserver(paint);
   observer.observe(el);
   paint();

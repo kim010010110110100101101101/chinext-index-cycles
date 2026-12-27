@@ -10,11 +10,12 @@ let date=days.includes(query.get('date'))?query.get('date'):latest;
 let mode=query.get('chart')==='line'?'line':'candle', showMA=query.get('ma')!=='0';
 let threshold=[5,10,15,20].includes(+query.get('threshold'))?+query.get('threshold'):10;
 let views,observer;
-const band={day:'近 3 个月',week:'近 1 年',month:'近 3 年',year:'近 10 年'};
+const offsets=new Map();
+const band={day:'近 3 个月',week:'近 1 年',month:'近 10 年',year:'近 20 年'};
 const current={day:'当日',week:'本周',month:'本月',year:'本年'};
 const tone=x=>x>0?'up':x<0?'down':'';
 const dir=x=>x>0?'上涨':x<0?'下跌':'持平';
-const pending=r=>r.partial?'<small class="partial">未完结</small>':'';
+const pending=r=>r.inaugural?'<small class="partial">发布首期</small>':r.partial?'<small class="partial">未完结</small>':'';
 const dateLink=d=>`<button class="date-link" data-date="${d}" title="复盘到 ${d}">${d}</button>`;
 const table=(head,rows,cls='')=>`<div class="scroll ${cls}"><table><thead><tr>${head.split('|').map(x=>'<th>'+x+'</th>').join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
 const tabs=()=>`<div class="switch freq" role="group" aria-label="观察周期">${Object.entries(periods).map(([k,v])=>`<button data-freq="${k}" aria-pressed="${freq===k}">${v}</button>`).join('')}</div>`;
@@ -35,6 +36,7 @@ function cards(){
 function sidebar(s) {
   return `<aside class="card panel insight">
     <div class="row"><h2>区间位置</h2><small>${band[freq]}</small></div>
+    ${freq==='year'&&views.year.rows[0].inaugural?'<p class="origin">指数于 2010 年 6 月发布，首年仅含发布后行情。</p>':''}
     <div class="metric"><strong>${s.position==null?'—':(100*s.position).toFixed(1)+'%'}</strong><span>收盘在高低点之间的位置</span></div>
     <div class="range">${s.position==null?'':`<i style="left:${100*s.position}%"></i>`}</div>
     <div class="row ends"><div>最低 ${num(s.low)}<small>${s.lowDate}</small></div><div>最高 ${num(s.high)}<small>${s.highDate}</small></div></div>
@@ -57,7 +59,7 @@ function market() {
   $('#content').innerHTML=cards()+`<div class="main-grid">
     <section class="card panel chart">
       <div class="row"><h2>点位走势</h2>${tabs()}</div>
-      <div class="sub">${band[freq]} · ${rows[0].from} 至 ${last.date} · ${rows.length} 期${last.partial?'<small class="partial">末期未完结</small>':''}</div>
+      <div class="sub">${band[freq]} · ${rows[0].from} 至 ${last.date} · ${rows.length} 期${last.partial&&!last.inaugural?'<small class="partial">末期未完结</small>':''}</div>
       <div class="row options">
         <div class="switch chart-mode" role="group" aria-label="图表类型">
           <button data-mode="candle" aria-pressed="${mode==='candle'}">K 线</button><button data-mode="line" aria-pressed="${mode==='line'}">收盘线</button>
@@ -65,7 +67,15 @@ function market() {
         <label><input type="checkbox" id="ma" ${showMA?'checked':''}> 均线</label>
         ${showMA?`<div class="legend"><div class="ma5">MA5 <b>${num(last.ma5)}</b></div><div class="ma10">MA10 <b>${num(last.ma10)}</b></div></div>`:''}
       </div>
-      <div class="plot" tabindex="0" role="img" aria-label="创业板指${periods[freq]}线，悬停或按左右键逐期看点位"></div>
+      <div class="plot" tabindex="0" role="group" aria-label="创业板指${periods[freq]}线，左右拖动或按方向键逐期查看"></div>
+      <div class="navigator" hidden>
+        <div class="pan-row">
+          <button class="earlier" aria-label="向前翻页" title="向前翻页">‹</button>
+          <input class="pan" type="range" aria-label="左右拖动调整可见时间范围" min="0" step="1">
+          <button class="later" aria-label="向后翻页" title="向后翻页">›</button>
+        </div>
+        <div class="pan-info"><span class="shown"></span><span class="drag-help">左右拖动查看</span><button class="to-end link">回到末期</button></div>
+      </div>
       <div class="ohlc"><span>${current[freq]}</span>${[['开',last.open],['高',last.high],['低',last.low],['收',last.close]].map(([k,v])=>`<span>${k} <b>${num(v)}</b></span>`).join('')}</div>
     </section>
     ${sidebar(stats)}
@@ -78,15 +88,16 @@ function market() {
         <td>${num(r.open)}</td><td title="${r.highDate}">${num(r.high)}</td><td title="${r.lowDate}">${num(r.low)}</td><td><b>${num(r.close)}</b></td>
         <td class="${tone(r.change)}">${delta(r.change)}</td><td class="${tone(r.change)}">${pct(r.rate)}</td>
         <td>${display(r.amplitude)}</td><td>${r.days}</td></tr>`),'limit')}
-      <p class="note">点击截止日复盘。涨跌以此前一期收盘为基准，区间起算点为 ${rows[0].base} 的 ${num(rows[0].previous)} 点。</p>
+      <p class="note">点击截止日复盘。区间起算点为 ${rows[0].base} 的 ${num(rows[0].previous)} 点。${rows[0].inaugural?'发布首期仅覆盖 2010-06-01 起的实际行情，按发布基点计算涨跌。':''}</p>
     </section>`;
-  observer=plot(rows.map(r=>({...r,short:short(r)})),mode,showMA);
+  const key=date+'-'+freq;
+  observer=plot(rows.map(r=>({...r,short:short(r)})),mode,showMA,freq,offsets.get(key),x=>offsets.set(key,x));
   $('#ma').onchange=e=>{showMA=e.target.checked;render();};
   $('#download').onclick=()=>csv(rows);
 }
 function csv(rows) {
-  const header=['创业板指399006周期','前收盘日','首个交易日','截止日','交易日数','未完结','前收盘','开盘','最高','最高日期','最低','最低日期','收盘','涨跌点数','涨跌幅(%)','振幅(%)','MA5','MA10'];
-  const cells=rows.map(r=>[r.label,r.base,r.from,r.date,r.days,r.partial?'是':'否',r.previous,r.open,r.high,r.highDate,r.low,r.lowDate,r.close,
+  const header=['创业板指399006周期','前收盘日','首个交易日','截止日','交易日数','周期状态','前收盘','开盘','最高','最高日期','最低','最低日期','收盘','涨跌点数','涨跌幅(%)','振幅(%)','MA5','MA10'];
+  const cells=rows.map(r=>[r.label,r.base,r.from,r.date,r.days,r.inaugural?'发布首期':r.partial?'未完结':'完整',r.previous,r.open,r.high,r.highDate,r.low,r.lowDate,r.close,
     r.change,(r.rate*100).toFixed(6),(r.amplitude*100).toFixed(6),r.ma5?.toFixed(2)??'',r.ma10?.toFixed(2)??'']);
   const blob=new Blob(['\ufeff'+[header,...cells].map(r=>r.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
   const link=document.createElement('a');
@@ -97,7 +108,7 @@ function csv(rows) {
 }
 function research() {
   const {stats:s}=views[freq];
-  const rows=swings(data.rows.filter(r=>r[0]<=date),threshold/100);
+  const rows=swings(data.rows.slice(1).filter(r=>r[0]<=date),threshold/100);
   const completed=rows.filter(r=>r.confirmed);
   const describe=d=>{
     const matched=completed.filter(r=>Math.sign(r.change)===d);
@@ -109,7 +120,7 @@ function research() {
       <td><button data-freq="${k}" class="link">${periods[k]} · ${band[k]}</button></td>
       <td>${t.complete}</td><td class="up">${t.up}</td><td class="down">${t.down}</td><td>${t.flat}</td><td>${display(t.upRatio)}</td>
       <td>${pct(t.meanRate)}</td><td>${display(t.meanAmplitude)}</td><td>${t.maxUp} 期</td><td>${t.maxDown} 期</td></tr>`))}
-    <p class="note">统计只用已完结的周期。日、周、月、年的观察期限不同，最长连续涨跌仅在对应窗口内计算。</p>
+    <p class="note">统计仅计完整周期，剔除发布首周、首年和未完结的周期。日、周、月、年的观察期限不同，最长连续涨跌仅在对应窗口内计算。</p>
     </section>
     <section class="card panel data-table">
       <div class="row"><h2>${periods[freq]}线连续涨跌记录</h2>${tabs()}</div>
@@ -119,7 +130,7 @@ function research() {
     </section>
     <section class="card panel data-table">
       <div class="row"><h2>收盘点位波段</h2><label>反转幅度 <select id="threshold">${[5,10,15,20].map(n=>`<option value="${n}" ${n===threshold?'selected':''}>${n}%</option>`).join('')}</select></label></div>
-      <p class="note">从 ${data.rows[0][0]} 至所选日期按每日收盘识别。自阶段高点回落或自阶段低点反弹达到 ${threshold}% 才确认转折。最新一段仍在进行，不计入平均。</p>
+      <p class="note">从 ${days[0]} 至所选日期按每日收盘识别。自阶段高点回落或自阶段低点反弹达到 ${threshold}% 才确认转折。最新一段仍在进行，不计入平均。</p>
       <div class="swings"><span class="up">上涨 · ${describe(1)}</span><span class="down">下跌 · ${describe(-1)}</span></div>
       ${rows.length?table('方向|起点日|终点日|终点确认日|交易日间隔|起点|终点|涨跌点数|涨跌幅',rows.slice().reverse().map(r=>`<tr>
         <td class="${tone(r.change)}">${dir(r.change)}</td><td>${r.from}</td><td>${dateLink(r.date)}</td><td>${r.confirmed?dateLink(r.confirmed):'<small class="partial">进行中</small>'}</td>
@@ -132,10 +143,11 @@ function research() {
 function method(){
   $('#content').innerHTML=`<section class="card panel prose">
     <h2>创业板指 · 399006</h2>
-    <p>只研究深圳证券交易所创业板指的实际指数点位。最新收盘日 ${latest}，共 ${days.length} 个交易日，另存 ${data.rows[0][0]} 基准日。本次日线来源为${data.status.source}，交易日核对使用${data.status.calendar}。备选日历指数只用于核对开市日期。</p>
+    <p>只研究深圳证券交易所创业板指的实际指数点位。最新收盘日 ${latest}，共 ${days.length} 个交易日，基日为 ${data.rows[0][0]}，基点为 1,000 点。本次日线来源为${data.status.source}，交易日核对使用${data.status.calendar}。备选日历指数只用于核对开市日期。</p>
     <p>数据来自<a href="https://quote.eastmoney.com/zs399006.html">东方财富</a>和<a href="https://gu.qq.com/sz399006/zs">腾讯证券</a>，交易日优先采用<a href="https://www.szse.cn/">深交所</a>日历。每天北京时间 22:13 更新，工作日 09:35 和 12:35 补查。20 时前排除当天行情，缺少交易日或点位异常时保留上一版。<a href="https://github.com/kim010010110110100101101101/chinext-index-cycles/actions">查看运行记录</a></p>
     <h2>点位与周期</h2>
-    <p>自 ${days[0]} 起保存每日开盘、最高、最低、收盘。日线看近 3 个月，周线看近 1 年，月线看近 3 年，年线看近 10 年。日线和 ISO 周线按期末日期筛选，保留完整首周。月线取最近 36 个自然月，年线取最近 10 个自然年，均包含当前周期，历史不足时按已有数据展示。本年涨跌以去年最后一个交易日的收盘为基准。复盘只使用所选日期及此前的记录，非交易日回退到最近的前一个交易日。</p>
+    <p>自 ${days[0]} 起保存每日开盘、最高、最低、收盘。日线看近 3 个月，周线看近 1 年，月线看近 10 年，年线看近 20 年。日线和 ISO 周线按期末日期筛选，保留完整首周。月线取最近 120 个自然月，年线取最近 20 个自然年，均包含当前周期，历史不足时按已有数据展示。年度涨跌以上年最后交易日收盘为基准。按<a href="https://www.szse.cn/api/report/ShowReport/data?SHOWTYPE=JSON&amp;CATALOGID=1812&amp;TABKEY=tab1&amp;txtQueryDate=399006">深交所指数列表</a>，创业板指于 2010-06-01 发布。首年从发布日开始，以基点计算涨跌。发布首年和首周不计入完整周期统计。复盘只使用所选日期及此前的记录，非交易日回退到最近的前一个交易日。</p>
+    <p>图表默认停在所选日期的末期。数据超过一屏时，可以按住图表左右拖动、在手机上滑动或拖动时间滑条。左右方向键逐期查看，Home 和 End 跳至两端。拖动只改变图上显示的时间，区间统计和导出保留全部所选周期。</p>
     <p>各期取第一天开盘、最后一天收盘和期内盘中最高最低点。遇相同极值记录最后出现日。涨跌点数为期末收盘减上期收盘，涨跌幅再除以上期收盘。振幅为最高与最低点之差除以上期收盘。区间位置为（当前收盘 − 区间最低）÷（区间最高 − 区间最低），并非历史分位数。</p>
     <p>K 线红色表示收盘高于开盘，绿色表示低于开盘。卡片与明细用红绿表示与前收盘相比的涨跌，颜色可能与 K 线不同。蓝色虚线标示最新收盘。MA5、MA10 为最近 5、10 期收盘的算术平均，随周期切换，历史不足时留空。</p>
     <h2>连续涨跌与波段</h2>
@@ -143,6 +155,18 @@ function method(){
     <p>波段用全部可用日收盘识别，与图表窗口独立。从起点跟踪最高及最低收盘。首次反向波动达到阈值时确认一个起始极值，此后交替跟踪新高或新低，直到反向幅度达标才确认上一个极值，同价取最近一天。交易日间隔不含起点日。未确认的末段展示至所选日的净变化，确认前的首段不统计。</p>
     <p>默认 10% 是研究参数，可改为 5%、15% 或 20%。阈值大小直接影响波段数量和长度。回看可能包含行情源的事后修订，统计不提供买卖建议。</p>
   </section>`;
+}
+function enableTableDrag(box){
+  let anchor=null;
+  box.onpointerdown=e=>{
+    if(e.pointerType!=='mouse' || e.button!==0 || box.scrollWidth<=box.clientWidth || e.target.closest('button,a'))return;
+    if(e.clientY>=box.getBoundingClientRect().top+box.clientHeight)return;
+    anchor={x:e.clientX,pos:box.scrollLeft};
+    box.setPointerCapture(e.pointerId);
+    box.classList.add('dragging');
+  };
+  box.onpointermove=e=>{if(anchor)box.scrollLeft=anchor.pos+anchor.x-e.clientX;};
+  box.onlostpointercapture=()=>{anchor=null;box.classList.remove('dragging');};
 }
 function render() {
   const page=['#market','#research','#method'].includes(location.hash)?location.hash.slice(1):'market';
@@ -170,6 +194,7 @@ function render() {
   const last=views.day.rows.at(-1);
   $('#close').innerHTML=`<strong>${num(last.close)}</strong> 点 <span class="${tone(last.rate)}">${pct(last.rate)}</span>`;
   ({market,research,method})[page]();
+  for(const scroller of $$('.scroll')) enableTableDrag(scroller);
 }
 $('#date').min=days[0];
 $('#date').max=latest;

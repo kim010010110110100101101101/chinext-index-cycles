@@ -1,4 +1,4 @@
-export const spans = {day:3, week:12, month:36, year:120};
+export const spans = {day:3, week:12, month:120, year:240};
 export const periods = {day:'日', week:'周', month:'月', year:'年'};
 export function shiftMonth(date, months) {
   const [y,m,d]=date.split('-').map(Number);
@@ -42,7 +42,9 @@ export function aggregate(bars,freq) {
     row.change=points(row.close-row.previous);
     row.rate=row.change/row.previous;
     row.amplitude=points(row.high-row.low)/row.previous;
-    row.partial=row.date===latest && row.date<row.end;
+    // Publication started on a Tuesday in June. Its first week and year are incomplete.
+    row.inaugural=row.from==='2010-06-01' && (freq==='year'||freq==='week');
+    row.partial=row.inaugural || (row.date===latest && row.date<row.end);
     // Do not count the base-only close as a full period.
     for (const n of [5,10]) {
       row['ma'+n]=i+1<n ? null : mean(all.slice(i+1-n,i+1).map(r=>r.close));
