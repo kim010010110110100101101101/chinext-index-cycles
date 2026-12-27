@@ -35,7 +35,7 @@ export function toBars(rows, instrument, from, until) {
   for (const [date,open,close,high,low,volume] of rows) {
     if (date < from || date > until) continue;
     const bar = [open, high, low, close].map(x=>Number(Number(x).toFixed(2)));
-    // Calendar-only series are never used to populate the index archive.
+    // Only the primary series archives volume. Reference indices use closes only.
     if (instrument===code) bar.push(Number(volume));
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !validBar(bar,instrument===code) || result.has(date))
       throw Error('无效或重复行情 '+instrument+' '+date);
@@ -65,7 +65,7 @@ export async function szseBars(from,until) {
   const url='https://www.szse.cn/api/market/ssjjhq/getHistoryData?marketId=1&cycleType=32&code='+code;
   return exchangeBars(JSON.parse(await read(url,'https://www.szse.cn/')),from,until);
 }
-async function tencent(code, from, until) {
+export async function tencent(code, from, until) {
   const key = symbol(code), rows = [];
   for (let y=+from.slice(0,4);y<=+until.slice(0,4);y++) {
     const a = [from,y+'-01-01'].sort()[1], b = [until,y+'-12-31'].sort()[0];

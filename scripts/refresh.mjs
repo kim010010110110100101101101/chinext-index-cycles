@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {refreshBenchmarks,readBenchmarks} from './benchmarks.mjs';
 import {setDefaultAutoSelectFamilyAttemptTimeout} from 'node:net';
 import {firstSession,code,calendar,skipClosedDay,east,szseBars,validate,mergeBars,FeedUnavailable,coversSessions} from './feeds.mjs';
 
@@ -12,7 +13,8 @@ const {sessions,name}=await calendar(now,from);
 const until=sessions.at(-1);
 if (sessions[0]!==from || !until || (old && old.rows.at(-1)[0]>until)) throw Error('交易日历不全或过期');
 
-if (process.env.GITHUB_EVENT_NAME==='schedule' && skipClosedDay(now,old,sessions)) {
+if (process.env.GITHUB_EVENT_NAME==='schedule' && skipClosedDay(now,old,sessions) &&
+    readBenchmarks(old)?.rows.at(-1)[0]===until) {
   const message=`${name}未发现新增交易日，已有数据截至 ${until}，跳过本次发布。`;
   console.log(message);
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT,'skip=true\n');
@@ -35,6 +37,7 @@ try {
     const message=`两处行情源连接失败，${name}交易日历与归档完全一致，沿用截至 ${until} 的已验证行情。`;
     console.warn(message);
     if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,message+'\n');
+    await refreshBenchmarks(old);
     process.exit(0);
   }
 }
@@ -44,3 +47,4 @@ console.log(summary);
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary+'\n');
 fs.writeFileSync(path,JSON.stringify(current,null,2)+'\n');
 fs.writeFileSync('data/source/status.json',JSON.stringify(status,null,2)+'\n');
+await refreshBenchmarks(current);

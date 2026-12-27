@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import {validate} from './feeds.mjs';
+import {readBenchmarks} from './benchmarks.mjs';
+import {marketHistory,marketStudy} from '../docs/assets/market.js';
 import {study,startYear} from '../docs/assets/research.js';
 import {contributionHistory} from '../docs/assets/strategy.js';
 import {comparePlans,validatePlans} from '../docs/assets/compare.js';
@@ -9,18 +11,24 @@ const save=(path,body)=>fs.writeFileSync(path,body.replaceAll('\r\n','\n'));
 const source=validate(JSON.parse(read('data/source/daily.json')));
 const status=JSON.parse(read('data/source/status.json'));
 if (status.asOf!==source.rows.at(-1)[0]) throw Error('状态与行情日期不一致');
-const archive=JSON.stringify({...source,status});
+const benchmarks=readBenchmarks(source);
+const combined={...source,status,benchmarks};
+const archive=JSON.stringify(combined);
 save('docs/data/archive.json',archive+'\n');
 const views=study(source);
-const contribution=contributionHistory(source).get(status.asOf);
+const signals=contributionHistory(source);
+const contribution=signals.get(status.asOf);
+const context=marketHistory(combined);
+const marketComparison=marketStudy(combined,status.asOf,'2010-06-01',signals,context);
+const marketSnapshot=context.get(status.asOf)??null;
 const monthlyComparison=comparePlans(source);
 const validation=validatePlans(source);
 if(process.env.GITHUB_STEP_SUMMARY){
   fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,`创业板 ETF 定投参考 · ${status.asOf} · ${contribution.operation} · 自 ${contribution.since} 起\n`);
 }
-save('docs/data/periods.json',JSON.stringify({code:source.code,asOf:status.asOf,startYear,contribution,monthlyComparison,validation,views},
+save('docs/data/periods.json',JSON.stringify({code:source.code,asOf:status.asOf,startYear,contribution,monthlyComparison,validation,marketSnapshot,marketComparison,views},
   (k,x)=>typeof x==='number'?Number(x.toFixed(10)):x,2)+'\n');
-const js=['research','strategy','compare','chart','app'].map(name=>read('docs/assets/'+name+'.js')
+const js=['research','strategy','compare','market','chart','app'].map(name=>read('docs/assets/'+name+'.js')
   .replace(/^import .*;$/gm,'').replace(/^export /gm,'')).join('\n');
 // Keep the UI and strategy in the same HTML response. A previously cached
 // module must not be reused with a newer dashboard or a different ruleset.

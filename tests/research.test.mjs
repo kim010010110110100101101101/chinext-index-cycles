@@ -118,7 +118,7 @@ test('reversal threshold confirms a pivot later, never ahead of the confirming c
   assert.deepEqual(swings(bars,.30),[]);
   assert.throws(()=>swings(bars,0));
 });
-test('published files contain only the single index archive and period statistics',()=>{
+test('published files preserve all ChiNext OHLCV rows alongside period statistics',()=>{
   const built=JSON.parse(fs.readFileSync('docs/data/archive.json','utf8'));
   assert.deepEqual(built.rows,archive.rows);
   assert.equal(built.status.asOf,archive.rows.at(-1)[0]);

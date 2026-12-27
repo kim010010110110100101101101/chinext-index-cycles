@@ -1,5 +1,6 @@
 import {planRules,contributionHistory,awaitingClose,periodReplay,historyWindow} from './strategy.js';
 import {comparePlans,validatePlans} from './compare.js';
+import {marketHistory,marketStudy} from './market.js';
 import {study,periods,swings,startYear,shiftMonth} from './research.js';
 import {num,delta,pct,spark,plot,volumeText} from './chart.js';
 
@@ -13,7 +14,8 @@ let mode=query.get('chart')==='line'?'line':'candle', showMA=query.get('ma')!=='
 let threshold=[5,10,15,20].includes(+query.get('threshold'))?+query.get('threshold'):10;
 let showZone=query.get('zone')!=='0';
 let lookback=120;
-let views,observer,signals,stale;
+let views,observer,signals,stale,context;
+let benchmarkMonths=120,scenario='sh60';
 const offsets=new Map();
 const band={day:'近 3 个月',week:'近 1 年',month:'近 10 年',year:startYear+' 年起'};
 const current={day:'当日',week:'本周',month:'本月',year:'本年'};
@@ -142,6 +144,7 @@ function planCard(){
         ${[['10 日均线',num(s.ma10)],['250 日均线',num(s.ma250)],['偏离 250 日均线',pct(s.deviation)],['距 250 日收盘高点',pct(s.drawdown)]].map(([k,v])=>`<div>${k}<b>${v}</b></div>`).join('')}
       </div>
     </div>
+    ${marketStrip()}
     <div class="state-replay" role="group" aria-label="定投状态复盘"></div>
     <details><summary>定投规则与回测</summary>
       <div class="row backtest"><h2>月度定投模拟</h2>
@@ -262,6 +265,106 @@ function csv(rows) {
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),2000);
 }
+function marketStrip(){
+  const snapshot=context.get(date);
+  return `<div class="market-strip">
+    <b>近 20 日涨跌</b>
+    ${snapshot?`<div>${snapshot.quotes.map(q=>`<span>${q.name} <strong class="${tone(q.move)}">${pct(q.move)}</strong></span>`).join('')}</div>
+      <span>${snapshot.trend}</span>`:'<span>当日参照行情暂缺</span>'}
+    <a href="#benchmarks">大盘对照 →</a>
+  </div>`;
+}
+
+function relativeChart(){
+  const rows=[...context.values()].slice(-21);
+  if(rows.length<21)return '<p class="note">累计满 21 个交易日后可对比近 20 日涨跌幅。</p>';
+  const paths=rows[0].quotes.map((q,j)=>rows.map(r=>r.quotes[j].close/q.close-1));
+  const hi=Math.max(...paths.flat()),lo=Math.min(...paths.flat());
+  const step=Math.max(.01,Math.ceil((hi-lo)/.04)/100);
+  const max=Math.ceil(hi/step)*step,min=Math.floor(lo/step)*step-(hi===lo?step:0);
+  const y=v=>100*(max-v)/(max-min);
+  let grid='';
+  for(let k=0;k<=Math.round((max-min)/step);k++){
+    const value=max-step*k;
+    grid+=`<i style="top:${y(value)}%" class="${Math.abs(value)<1e-8?'zero':''}"></i><span style="top:${y(value)}%">${Math.round(value*100)}%</span>`;
+  }
+  return `<div class="relative-chart" role="img" aria-label="三个指数以同一基准日计算的近 20 个交易日累计涨跌幅">
+    ${grid}<svg viewBox="0 0 500 100" preserveAspectRatio="none" aria-hidden="true">
+      ${paths.map((series,j)=>`<polyline class="series-${j}" points="${series.map((v,i)=>i*25+','+y(v)).join(' ')}" vector-effect="non-scaling-stroke"/>`).join('')}
+    </svg><div class="row"><time>${rows[0].date}</time><time>${date}</time></div></div>`;
+}
+
+function marketOverview(snapshot){
+  const [cn,sh,hs]=snapshot.quotes;
+  const gap=q=>`${cn.move>=q.move?'高于':'低于'}${q.name} ${num(Math.abs(cn.move-q.move)*100)} 个百分点`;
+  return `<section class="card panel overview">
+    <div class="row"><h2>近 20 个交易日走势</h2><small>${snapshot.trend}</small></div>
+    <div class="market-grid">${relativeChart()}
+      <div class="indices">${snapshot.quotes.map((q,j)=>`<div class="series-${j}">
+        <div class="row"><b>${q.name}</b><span>${num(q.close)}</span><strong class="${tone(q.move)}">${pct(q.move)}</strong></div>
+        <small>60 日均线 ${num(q.ma60)}${q.ma60?'　偏离 '+pct(q.close/q.ma60-1):''}</small>
+      </div>`).join('')}</div>
+    </div>
+    <p class="note">${cn.move!=null?`创业板指近 20 日涨跌幅${gap(sh)}，${gap(hs)}。`:''}两项参照只用于观察市场环境，首页定投状态仍由创业板指决定。</p>
+  </section>`;
+}
+
+function affectedEntries(plan){
+  const rows=plan.blocked.slice().reverse();
+  if(!rows.length)return '<p class="note">这段时间内，该条件没有改变原方案的买入日期。</p>';
+  const pending=rows.filter(p=>!p.later && p.month===date.slice(0,7)).length;
+  const move=x=>`<td class="${tone(x)}">${pct(x)}</td>`;
+  return `<p class="note">原方案中有 ${rows.length} 个买点受到影响，${plan.delayed} 次推迟至同月稍后买入，${rows.length-plan.delayed-pending} 个月没有买入。${pending?'本月仍在等待。':''}每次按 1,000 元模拟。</p>
+    ${table('信号日|原买入日|增加条件后|原买点后 20 日|原买点后 60 日',rows.map(p=>`<tr>
+      <td>${dateLink(p.prior)}</td><td>${p.date}</td><td>${p.later??(p.month===date.slice(0,7)?'本月待定':'当月未买')}</td>
+      ${move(p.move20)}${move(p.move60)}</tr>`),'limit')}
+    <p class="note">点击信号日复盘当时环境。后续涨跌按原买入日开盘至第 20、60 个交易日收盘计算，买入日计第一天。观察期不足留空。该列只评价原买点，不参与信号计算。</p>`;
+}
+
+function benchmarks(){
+  const snapshot=context.get(date);
+  if(!snapshot){
+    $('#content').innerHTML=`<section class="card panel"><h2>参照行情暂缺</h2>
+      <p class="note">${date} 的上证指数或沪深300收盘尚未对齐。${context.size?`最近可复盘日期为 ${dateLink([...context.keys()].at(-1))}。`:''}创业板参考不受影响。</p></section>`;
+    return;
+  }
+  const from=benchmarkMonths===0?days[0]:shiftMonth(date.slice(0,7)+'-01',1-benchmarkMonths);
+  const result=marketStudy(data,date,from,signals,context);
+  if(!result){
+    $('#content').innerHTML=marketOverview(snapshot)+'<section class="card panel"><p class="note">需要先积累 250 个交易日，并在获得首个判断结果后进入下一个月，才能进行定投对照。</p></section>';
+    return;
+  }
+  const {plans,rolling:r}=result,base=plans[0],choices=plans.slice(1);
+  const money=x=>Math.round(x).toLocaleString('en-US');
+  $('#content').innerHTML=marketOverview(snapshot)+`<section class="card panel data-table market-test">
+    <div class="row"><h2>增加一道买入条件会怎样？</h2>
+      <select id="market-months" aria-label="大盘对照区间">${[[36,'近 3 年'],[120,'近 10 年'],[0,'全部历史']].map(([n,t])=>`<option value="${n}" ${benchmarkMonths===n?'selected':''}>${t}</option>`).join('')}</select>
+    </div>
+    <p class="note">${base.first} 至 ${base.last} · 每月存入 1,000 元 · 累计 ${money(base.paid)} 元 · 仅模拟买卖创业板</p>
+    ${table('买入条件|期末资产（元）|比原方案（元）|最大回撤|平均仓位|买入月数|卖出次数',plans.map(p=>`<tr class="${p===base?'selected':''}"><td>${p.label}</td>
+      <td><b>${money(p.value)}</b></td><td>${p===base?'—':money(p.value-base.value)}</td><td>${display(p.drawdown)}</td><td>${display(p.exposure)}</td><td>${p.buys}</td><td>${p.sales}</td></tr>`),'filter-results')}
+    <p class="note">每种方案只增加一项条件，在创业板低位连续两天确认后检查。60 日线使用该行指数自身的均线。相对强弱要求创业板指近 20 日涨跌幅不低于对应指数。次日开盘超限则继续等待，每月最多投入一次，卖出规则相同。总资产含现金，未扣费用，低仓位也会降低回撤。</p>
+    ${r.count?`<h3>换一个起投月份</h3><p class="note">${r.first} 至 ${r.last}，每月从空仓开始模拟 36 个月，共 ${r.count} 组。下表统计相对原方案的组数。相邻窗口重叠，不能当作独立试验。</p>
+    ${table('新增条件|期末资产更高|持平|期末资产更低|回撤更小|回撤更大',choices.map(p=>{
+      const t=r.filters[p.id];
+      return `<tr><td>${p.label}</td><td>${t.win}</td><td>${t.tie}</td><td>${t.loss}</td><td>${t.smaller}</td><td>${t.larger}</td></tr>`;
+    }))}
+    <p class="note">此处采用截止日前全部完整窗口，每组开始时已累积 1,250 日历史。新条件可减少入场机会，可能错过反弹。</p>`:''}
+  </section>
+  <section class="card panel data-table market-test">
+    <div class="row"><h2>哪些买点发生了变化？</h2>
+      <select id="market-filter" aria-label="查看新增买入条件">${choices.map(p=>`<option value="${p.id}" ${scenario===p.id?'selected':''}>${p.label}</option>`).join('')}</select>
+    </div>
+    <div id="affected">${affectedEntries(choices.find(p=>p.id===scenario))}</div>
+  </section>`;
+  $('#market-months').onchange=e=>{benchmarkMonths=Number(e.target.value);render();};
+  $('#market-filter').onchange=e=>{
+    scenario=e.target.value;
+    $('#affected').innerHTML=affectedEntries(choices.find(p=>p.id===scenario));
+    const box=$('#affected .scroll');
+    if(box)enableTableDrag(box);
+  };
+}
 function research() {
   const {stats:s}=views[freq];
   const rows=swings(data.rows.slice(1).filter(r=>r[0]<=date),threshold/100);
@@ -299,13 +402,16 @@ function research() {
 function method(){
   $('#content').innerHTML=`<section class="card panel prose">
     <h2>创业板指 · 399006</h2>
-    <p>只研究深圳证券交易所创业板指的点位与成交量。最新收盘日 ${latest}，共 ${days.length} 个交易日，基日为 ${data.rows[0][0]}，基点为 1,000 点。本次更新的日线来源为${data.status.source}，交易日核对使用${data.status.calendar}。备选日历指数只用于核对开市日期。</p>
+    <p>创业板指是本看板的研究和模拟投资标的。最新收盘日 ${latest}，共 ${days.length} 个交易日，基日为 ${data.rows[0][0]}，基点为 1,000 点。本次更新的日线来源为${data.status.source}，交易日核对使用${data.status.calendar}。深证成指仅用于核对交易日。</p>
     <p>优先使用<a href="https://quote.eastmoney.com/zs399006.html">东方财富</a>日线，备用来源为<a href="https://www.szse.cn/">深交所</a>近期日线，仅补充新增交易日。交易日优先采用深交所日历。GitHub Actions 每周一至周五北京时间 16:13 更新，18:13 和 22:13 补查。按交易日历跳过无新增行情的休市日，实际执行可能受队列影响。16 时前排除当天行情，缺少交易日、点位或成交量异常时保留上一版。<a href="https://github.com/kim010010110110100101101101/chinext-index-cycles/actions">查看运行记录</a></p>
     <h2>点位与周期</h2>
     <p>自 ${days[0]} 起保存每日开盘、最高、最低、收盘和成交量。日线看近 3 个月，周线看近 1 年，月线看近 10 年，年线时间轴从 2000 年开始。日线和 ISO 周线按期末日期筛选，保留完整首周。月线取最近 120 个自然月。年线保留 2000 年以来已有的全部年份，含当年。2000—2009 年没有创业板指行情，图表标明空档，统计和导出不计入这些年份。年度涨跌以上年最后交易日收盘为基准。按<a href="https://www.szse.cn/api/report/ShowReport/data?SHOWTYPE=JSON&amp;CATALOGID=1812&amp;TABKEY=tab1&amp;txtQueryDate=399006">深交所指数列表</a>，创业板指于 2010-06-01 发布。首年从发布日开始，以基点计算涨跌。发布首年和首周不计入完整周期统计。复盘只使用所选日期及此前的记录，非交易日回退到最近的前一个交易日。</p>
     <p>图表默认停在所选日期的末期。状态复盘只显示一条记录，默认取可见区间最右侧的一期。悬停、点按或按方向键可查看对应周期最后一个交易日的状态。移开鼠标或按 Esc 返回可见区间末期。数据超过一屏时，可以按住图表左右拖动、在手机上滑动或拖动时间滑条。左右方向键逐期查看，Home 和 End 跳至两端。拖动只改变图上显示的时间，区间统计和导出保留全部所选周期。</p>
     <p>各期取第一天开盘、最后一天收盘和期内盘中最高最低点。遇相同极值记录最后出现日。涨跌点数为期末收盘减上期收盘，涨跌幅再除以上期收盘。振幅为最高与最低点之差除以上期收盘。区间位置为（当前收盘 − 区间最低）÷（区间最高 − 区间最低），并非历史分位数。</p>
     <p>K 线和成交量柱的红色表示收盘高于开盘，绿色表示低于开盘。卡片与明细用红绿表示与前收盘相比的涨跌，颜色可能与 K 线不同。蓝色虚线标示最新收盘。MA5、MA10 为最近 5、10 期收盘的算术平均，随周期切换，历史不足时留空。</p>
+    <h2>大盘对照</h2>
+    <p>上证指数（000001）代表沪市整体走势，沪深300（000300）补充沪深两市大盘股的表现。两者有重合成分，不能看作独立证据。仅保存与创业板交易日对齐的收盘值，优先使用东方财富，腾讯行情备用。${data.benchmarks?`参照数据截至 ${data.benchmarks.rows.at(-1)[0]}，最近更新来源为${data.benchmarks.source}。`:'参照数据暂缺。'}不会用其他指数替代缺失点位，也不会因参照行情缺失而暂停创业板更新。</p>
+    <p>20 日涨跌幅用所选收盘与此前第 20 个交易日收盘比较。60 日均线含当日收盘。<a href="#benchmarks">大盘对照</a>单独检验在原有买入条件成立后，增加一项市场确认会怎样影响买入、回撤与期末资产。主策略保留创业板自身的规则。切换对照方案不改变定投信号。</p>
     <h2>成交量</h2>
     <p>量柱对应 399006 行情中的成交量，单位为手。周、月、年成交量按期内各交易日加总。日均成交量等于总量除以实际交易日数，未完结期只统计到所选日期。移动鼠标或点按量柱可查看精确手数，CSV 也保留原始手数。</p>
     <p>部分早期月份的东方财富和深交所成交量有差异，历史数据统一按东方财富日线汇总。跨年比较时请留意这一差异。</p>
@@ -331,12 +437,15 @@ function enableTableDrag(box){
   box.onlostpointercapture=()=>{anchor=null;box.classList.remove('dragging');};
 }
 function render() {
-  const page=['#market','#research','#method'].includes(location.hash)?location.hash.slice(1):'market';
+  const page=['#market','#research','#benchmarks','#method'].includes(location.hash)?location.hash.slice(1):'market';
   observer?.disconnect();
   views=study(data,date);
   $$('nav a').forEach(a=>a.hash==='#'+page?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   const i=days.indexOf(date);
-  if(signals?.size!==i+1)signals=contributionHistory(data,date);
+  if(signals?.size!==i+1){
+    signals=contributionHistory(data,date);
+    context=marketHistory(data,date);
+  }
   $('#date').value=date;
   $('#next').disabled=i===days.length-1;
   $('#previous').disabled=!i;
@@ -357,7 +466,7 @@ function render() {
   $('#notice').textContent=date!==latest?'正在复盘 '+date+' 的收盘数据。':'尚无新的收盘记录，可能遇到节假日休市或更新延迟。请查看数据说明及运行记录。';
   const last=views.day.rows.at(-1);
   $('#close').innerHTML=`<strong>${num(last.close)}</strong> 点 <span class="${tone(last.rate)}">${pct(last.rate)}</span>`;
-  ({market,research,method})[page]();
+  ({market,research,benchmarks,method})[page]();
   for(const scroller of $$('.scroll')) enableTableDrag(scroller);
 }
 $('#date').min=days[0];

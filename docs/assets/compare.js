@@ -2,7 +2,7 @@ import {contributionHistory,entryCaps,historyWindow,minHistory} from './strategy
 
 // Each account receives the same monthly cash flow. Purchases and sales use
 // the next available opening print. No interest or forced final sale.
-export function simulateMonthly(bars,history=null,{sellSignals=true,fee=0}={}){
+export function simulateMonthly(bars,history=null,{sellSignals=true,fee=0,allowEntry=null,onBuy=null}={}){
   let weights=0,sessions=0;
   let cash=0,units=0,months=0,buys=0,sales=0,nav=1,peak=1,drawdown=0;
   let value=0,first=null,last=null,lastExit=null,used=false;
@@ -31,9 +31,10 @@ export function simulateMonthly(bars,history=null,{sellSignals=true,fee=0}={}){
       if(signal.event==='exit')lastExit=date;
     }
     // A skipped order leaves this month's allowance available, never past months'.
-    if(!used && (!history || (signal.fraction===1 && open<=signal.cap))){
+    if(!used && (!history || (signal.fraction===1 && open<=signal.cap && (!allowEntry || allowEntry(prior))))){
       cash-=1000;
       units+=1000/(open*(1+fee));
+      onBuy?.(date,prior,open);
       buys++;
       used=true;
     }
@@ -48,7 +49,7 @@ export function simulateMonthly(bars,history=null,{sellSignals=true,fee=0}={}){
   return {first,last,months,buys,sales,lastExit,paid:months*1000,cash,value,drawdown,exposure:sessions?weights/sessions:null};
 }
 
-function comparisonBars(archive,asOf,from){
+export function comparisonBars(archive,asOf,from){
   // The signal day itself needs 250 earlier closes. Include a prior day for orders.
   const eligible=archive.rows.slice(minHistory+1).filter(r=>r[0]<=asOf);
   const start=eligible.findIndex(row=>row[0]>=from);
@@ -81,12 +82,17 @@ function summarizeMoves(returns){
     median:(returns[mid]+returns[Math.floor((returns.length-1)/2)])/2,worst:returns[0]};
 }
 
-export function rollingReview(archive,asOf,history){
+export function completeMonths(archive,asOf){
   const rows=archive.rows.slice(historyWindow+1).filter(r=>r[0]<=asOf);
   const starts=[];
   for(let i=1;i<rows.length;i++){
     if(rows[i][0].slice(0,7)!==rows[i-1][0].slice(0,7))starts.push(i);
   }
+  return {rows,starts};
+}
+
+export function rollingReview(archive,asOf,history){
+  const {rows,starts}=completeMonths(archive,asOf);
   const stats={months:36,count:0,first:null,last:null,beatMonthly:0,lowerDrawdown:0,
     noBuys:0,withSales:0,beatHold:0,lowerThanHold:0};
   for(let i=0;i+stats.months<starts.length;i++){
