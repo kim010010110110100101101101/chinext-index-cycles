@@ -34,7 +34,7 @@ function draw(el,rows,mode,showMA) {
     const v=min+i*unit,yy=y(v);
     svg+=line(left,yy,right,yy,'#e1e8f2','4 4')+text(left-9,yy+4,Number(v.toFixed(2)).toLocaleString('en-US'));
   }
-  const labels=Math.min(n,compact?4:7);
+  const labels=Math.min(n,compact?4:rows[0].short.length===4?10:7);
   for(let i=0;i<labels;i++){
     const j=labels===1?0:Math.round(i*(n-1)/(labels-1));
     const xx=Math.max(left+10,Math.min(right-20,x(j)));

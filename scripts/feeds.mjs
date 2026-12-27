@@ -1,5 +1,5 @@
 export const code = '399006';
-export const base = '2023-12-29';
+export const base = '2016-12-30';
 const symbol = code => (code.startsWith('3') ? 'sz' : 'sh') + code;
 const browser = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36';
 
@@ -125,7 +125,7 @@ function validBar(values) {
     high>=Math.max(open,close) && low<=Math.min(open,close);
 }
 export function validate(data) {
-  if (data.code!==code || data.rows[0]?.[0]!==base || data.rows[1]?.[0]!=='2024-01-02')
+  if (data.code!==code || data.rows[0]?.[0]!==base || data.rows[1]?.[0]!=='2017-01-03')
     throw Error('指数代码、基准日或起始日不一致');
   let previous;
   for (const row of data.rows) {

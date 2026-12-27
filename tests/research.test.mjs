@@ -14,7 +14,7 @@ test('archive has a single instrument with dated OHLC bars',()=>{
   assert.deepEqual(Object.keys(archive).sort(),['code','rows']);
   assert.equal(archive.code,'399006');
   const history=archive.rows.filter(([d])=>d<=sample);
-  assert.equal(history.length,724);
+  assert.equal(history.length,2425);
   assert.deepEqual(history.at(-1),[sample,2226.02,2250.14,2189.33,2189.33]);
   const copy=structuredClone(archive);
   copy.rows[7][2]=copy.rows[7][3]-1;
@@ -46,15 +46,15 @@ test('China cutoff excludes intraday quotes and handles long closures',()=>{
   assert.equal(sseTarget(js,new Date('2027-01-03T14:00:00Z')),'2026-12-31');
   assert.throws(()=>sseTarget(js,new Date('2027-01-04T00:05:00Z')));
 });
-test('calendar month clipping, ISO year and quarter rollover',()=>{
+test('calendar month clipping, ISO week year and calendar year',()=>{
   assert.equal(shiftMonth('2024-05-31',-3),'2024-02-29');
   assert.equal(shiftMonth('2024-02-29',-12),'2023-02-28');
   assert.deepEqual(bucket('2024-12-30','week'),{label:'2025-W01',end:'2025-01-03'});
-  assert.equal(bucket('2025-04-01','quarter').end,'2025-06-30');
+  assert.deepEqual(bucket('2024-12-30','year'),{label:'2024',end:'2024-12-31'});
 });
 test('reference windows keep full boundary groups and exclude partial periods from counts',()=>{
-  assert.deepEqual(Object.values(views).map(v=>v.rows.length),[60,52,36,12]);
-  assert.deepEqual(Object.values(views).map(v=>v.stats.complete),[60,52,35,11]);
+  assert.deepEqual(Object.values(views).map(v=>v.rows.length),[60,52,36,10]);
+  assert.deepEqual(Object.values(views).map(v=>v.stats.complete),[60,52,35,9]);
   assert.equal(views.week.rows[0].base,'2025-12-19');
   assert.equal(views.day.rows[0].base,'2026-09-24');
   assert.equal(views.month.rows.at(-1).partial,true);
@@ -69,7 +69,7 @@ test('periods use first open, intraday extremes and prior close',()=>{
   assert.deepEqual([m.open,m.high,m.low,m.close,m.change,m.days],[102,114,95,106,6,3]);
   assert.equal(m.highDate,'2024-02-02');
   near(m.rate,.06);near(m.amplitude,.19);
-  assert.deepEqual(Object.values(views).map(v=>v.rows.at(-1).change),[-48.71,-149.06,-352.85,-945.95]);
+  assert.deepEqual(Object.values(views).map(v=>v.rows.at(-1).change),[-48.71,-149.06,-352.85,-1013.84]);
   near(views.month.stats.position,(2189.33-1482.99)/(4380.41-1482.99));
 });
 test('rates compound to the same point change from each window base',()=>{
@@ -82,7 +82,7 @@ test('rates compound to the same point change from each window base',()=>{
 test('replay ignores future extremes and uses pre-window observations for moving averages',()=>{
   const date='2025-01-15';
   assert.deepEqual(study(archive,date),study({rows:archive.rows.filter(r=>r[0]<=date)}));
-  const first=study(archive,'2024-01-02');
+  const first=study(archive,'2017-01-03');
   assert.equal(first.week.stats.complete,0);
   assert.equal(first.week.stats.upRatio,null);
   assert.equal(first.day.rows[0].ma5,null);
@@ -109,8 +109,38 @@ test('published files contain only the single index archive and period statistic
   assert.equal(built.status.asOf,archive.rows.at(-1)[0]);
   const json=JSON.parse(fs.readFileSync('docs/data/periods.json','utf8'));
   assert.deepEqual(fs.readdirSync('docs/data').sort(),['archive.json','periods.json']);
-  for (const f of ['day','week','month','quarter']) assert.equal(json.views[f].rows.at(-1).date,built.status.asOf);
+  for (const f of ['day','week','month','year']) assert.equal(json.views[f].rows.at(-1).date,built.status.asOf);
   const file=fs.readFileSync('创业板指点位与周期_展示页.html','utf8');
   assert.ok(file.includes('window.ARCHIVE='));
   assert.doesNotMatch(file,/src="assets\/|href="assets\//);
+});
+
+test('annual bars use the last close of the previous calendar year and exclude the open year from statistics',()=>{
+  const {rows,stats}=views.year;
+  assert.deepEqual(rows.map(r=>r.label),Array.from({length:10},(_,i)=>String(2017+i)));
+  assert.equal(rows[0].base,'2016-12-30');
+  assert.equal(rows[0].previous,1962.06);
+  assert.equal(rows[0].date,'2017-12-29');
+  assert.equal(rows[0].change,-209.41);
+  assert.deepEqual(rows.map(r=>r.days),[244,243,244,243,243,242,242,242,243,238]);
+  const latest=rows.at(-1);
+  assert.deepEqual([latest.from,latest.base,latest.date,latest.end],['2026-01-05','2025-12-31',sample,'2026-12-31']);
+  assert.deepEqual([latest.open,latest.high,latest.low,latest.close],[3229.93,4380.41,2155.01,2189.33]);
+  near(latest.rate,2189.33/3203.17-1);
+  near(latest.ma10,2286.247);
+  assert.equal(latest.partial,true);
+  assert.deepEqual([stats.up,stats.down,stats.complete],[5,4,9]);
+  assert.equal(stats.streaks.at(-1).date,'2025-12-31');
+});
+test('the ten-year window rolls at the first session of the next year, including the current year only once',()=>{
+  const bars=Array.from({length:13},(_,i)=>[String(2015+i)+'-12-31',100,103,99,101]);
+  const ten=aggregate(bars,'year');
+  assert.deepEqual([ten.length,ten[0].label,ten.at(-1).label,ten.at(-1).partial],[10,'2018','2027',false]);
+  const next=aggregate([...bars,['2028-01-04',102,105,100,104]],'year');
+  assert.deepEqual([next.length,next[0].label,next.at(-1).label,next.at(-1).partial],[10,'2019','2028',true]);
+  assert.equal(next.at(-1).change,3);
+  const replay=study(archive,'2020-05-06').year;
+  assert.equal(replay.rows.length,4);
+  assert.equal(replay.rows.at(-1).date,'2020-05-06');
+  assert.equal(replay.stats.complete,3);
 });

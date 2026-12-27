@@ -19,4 +19,4 @@ const offline=read('docs/index.html')
   .replace('<script type="module" src="assets/app.js"></script>',()=>'<script type="module">\nwindow.ARCHIVE='+archive.replaceAll('<','\\u003c')+';\n'+js+'\n</script>');
 if (!offline.includes('window.ARCHIVE=') || offline.includes('href="assets/')) throw Error('离线页面打包失败');
 save('创业板指点位与周期_展示页.html',offline);
-console.log('已生成创业板指日周月季数据及离线版',status.asOf);
+console.log('已生成创业板指日周月年数据及离线版',status.asOf);

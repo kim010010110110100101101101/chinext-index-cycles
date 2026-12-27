@@ -1,5 +1,5 @@
-export const spans = {day:3, week:12, month:36, quarter:36};
-export const periods = {day:'日', week:'周', month:'月', quarter:'季'};
+export const spans = {day:3, week:12, month:36, year:120};
+export const periods = {day:'日', week:'周', month:'月', year:'年'};
 export function shiftMonth(date, months) {
   const [y,m,d]=date.split('-').map(Number);
   return new Date(Date.UTC(y,m-1+months,Math.min(d,new Date(Date.UTC(y,m+months,0)).getUTCDate()))).toISOString().slice(0,10);
@@ -9,10 +9,8 @@ export function bucket(date, freq) {
   const [y,m]=date.split('-').map(Number);
   if (freq==='day') return {label:date, end:date};
   if (freq==='month') return {label:date.slice(0,7),end:iso(new Date(Date.UTC(y,m,0)))};
-  if (freq==='quarter') {
-    const q=Math.ceil(m/3);
-    return {label:y+' Q'+q,end:iso(new Date(Date.UTC(y,q*3,0)))};
-  }
+  if (freq==='year') return {label:String(y),end:y+'-12-31'};
+  if (freq!=='week') throw Error('未知周期 '+freq);
   const th=new Date(date);
   th.setUTCDate(th.getUTCDate()+4-(th.getUTCDay()||7));
   const year=th.getUTCFullYear();
@@ -24,7 +22,7 @@ export function bucket(date, freq) {
 const points=x=>Number(x.toFixed(2));
 const mean=values=>values.length?values.reduce((a,b)=>a+b,0)/values.length:null;
 export function aggregate(bars,freq) {
-  const latest=bars.at(-1)[0],cutoff=shiftMonth(latest,-spans[freq]);
+  const latest=bars.at(-1)[0];
   const all=[];
   for (let i=1;i<bars.length;i++) {
     const [date,open,high,low,close]=bars[i];
@@ -50,6 +48,10 @@ export function aggregate(bars,freq) {
       row['ma'+n]=i+1<n ? null : mean(all.slice(i+1-n,i+1).map(r=>r.close));
     }
   }
+  // Calendar years and months include the current period, even while it is open.
+  if (freq==='year') return all.slice(-spans.year/12);
+  if (freq==='month') return all.slice(-spans.month);
+  const cutoff=shiftMonth(latest,-spans[freq]);
   return all.filter(r=>r.date>=cutoff);
 }
 

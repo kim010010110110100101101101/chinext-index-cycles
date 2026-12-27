@@ -2,7 +2,7 @@
   "name": "chinext-index-cycles",
   "version": "2.0.0",
   "private": true,
-  "description": "创业板指 399006 点位与日、周、月、季度周期研究",
+  "description": "创业板指 399006 点位与日、周、月、年周期研究",
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
