@@ -19,9 +19,15 @@ save('docs/data/periods.json',JSON.stringify({code:source.code,asOf:status.asOf,
   (k,x)=>typeof x==='number'?Number(x.toFixed(10)):x,2)+'\n');
 const js=['research','strategy','chart','app'].map(name=>read('docs/assets/'+name+'.js')
   .replace(/^import .*;$/gm,'').replace(/^export /gm,'')).join('\n');
-const offline=read('docs/index.html')
-  .replace('<link rel="stylesheet" href="assets/style.css">',()=>'<style>'+read('docs/assets/style.css')+'</style>')
-  .replace('<script type="module" src="assets/app.js"></script>',()=>'<script type="module">\nwindow.ARCHIVE='+archive.replaceAll('<','\\u003c')+';\n'+js+'\n</script>');
-if (!offline.includes('window.ARCHIVE=') || offline.includes('href="assets/')) throw Error('离线页面打包失败');
-save('创业板指点位与周期_展示页.html',offline);
+// Keep the UI and strategy in the same HTML response. A previously cached
+// module must not be reused with a newer dashboard or a different ruleset.
+const page=read('scripts/page.html')
+  .replace('<!-- STYLES -->',()=>'<style>'+read('docs/assets/style.css')+'</style>');
+function renderPage(prelude=''){
+  const html=page.replace('<!-- APPLICATION -->',()=>'<script type="module">\n'+prelude+js+'\n</script>');
+  if(!html.includes('<style>') || !html.includes('<script type="module">'))throw Error('页面打包失败');
+  return html;
+}
+save('docs/index.html',renderPage());
+save('创业板指点位与周期_展示页.html',renderPage('window.ARCHIVE='+archive.replaceAll('<','\\u003c')+';\n'));
 console.log('已生成创业板指日周月年数据及离线版',status.asOf);

@@ -24,8 +24,23 @@ const display=x=>x==null?'—':pct(x,false);
 const volumeCell=v=>`<span title="${Math.round(v).toLocaleString('en-US')} 手">${volumeText(v)}</span>`;
 const summaryPair=(key,val)=>`<div class="row"><span>${key}</span><b>${val}</b></div>`;
 
+const planStates=['normal','pause','trim','exit'];
+function stateReplay(selected){
+  const start=new Map();
+  for(const s of signals.values())start.set(s.state,s.since);
+  return `<div class="state-replay" role="group" aria-label="定投状态复盘">
+    <div class="replay-title"><b>状态复盘</b><small>点击查看最近触发日</small></div>
+    <div class="state-list">${planStates.map(state=>{
+      const label=planRules[state].label,day=start.get(state);
+      return `<button class="state-item" data-state="${state}" ${state===selected?'aria-current="true"':''}
+        ${day?`data-date="${day}" aria-label="复盘${day}的${label}信号"`:'disabled'}>
+        <b>${label}</b><span>${day??'尚未触发'}</span></button>`;
+    }).join('')}</div>
+  </div>`;
+}
+
 function rules(selected){
-  return `<div class="rule-grid">${['normal','pause','trim','exit'].map(state=>{
+  return `<div class="rule-grid">${planStates.map(state=>{
     const rule=planRules[state];
     return `<div class="rule${state===selected?' applicable':''}"><b>${rule.label}</b><span>${rule.condition}</span>
        <p>${rule.action}</p></div>`;
@@ -73,6 +88,7 @@ function planCard(){
         ${[['60 日均线',num(s.ma60)],['250 日均线',num(s.ma250)],['偏离 250 日均线',pct(s.deviation)],['距 250 日收盘高点',pct(s.drawdown)]].map(([k,v])=>`<div>${k}<b>${v}</b></div>`).join('')}
       </div>
     </div>
+    ${stateReplay(outdated?null:s.state)}
     <details><summary>定投规则与风险</summary>${rules(outdated?null:s.state)}${exitHistory()}</details>
   </section>`;
 }

@@ -37,7 +37,7 @@ jobs:
       - name: Save verified changes
         if: steps.refresh.outcome == 'success' && steps.refresh.outputs.skip != 'true'
         run: |
-          git add data/source docs/data 创业板指点位与周期_展示页.html
+          git add data/source docs/data docs/index.html 创业板指点位与周期_展示页.html
           if ! git diff --cached --quiet; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

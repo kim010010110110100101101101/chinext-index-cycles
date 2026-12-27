@@ -141,6 +141,19 @@ test('published files contain only the single index archive and period statistic
   assert.doesNotMatch(file,/src="assets\/|href="assets\//);
 });
 
+test('the online page ships the same strategy and status replay as the offline page',()=>{
+  const online=fs.readFileSync('docs/index.html','utf8').replaceAll('\r\n','\n');
+  const offline=fs.readFileSync('创业板指点位与周期_展示页.html','utf8').replaceAll('\r\n','\n');
+  assert.equal(online===offline.replace(/^window\.ARCHIVE=.*;\n/m,''),true);
+  assert.doesNotMatch(online,/src="assets\/|href="assets\/|window\.ARCHIVE=/);
+  assert.match(online,/class="state-replay"/);
+  assert.match(online,/class="state-item"/);
+  assert.match(online,/fetch\('\.\/data\/archive\.json',\{cache:'no-cache'\}\)/);
+  for(const state of ['normal','pause','trim','exit']){
+    assert.ok(online.includes(planRules[state].label));
+  }
+});
+
 test('annual bars use the last close of the previous calendar year and exclude the open year from statistics',()=>{
   const {rows,stats}=views.year;
   assert.deepEqual(rows.map(r=>r.label),Array.from({length:17},(_,i)=>String(2010+i)));
