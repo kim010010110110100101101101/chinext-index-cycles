@@ -4,9 +4,8 @@ on:
     branches: [main]
   workflow_dispatch:
   schedule:
-    - cron: '13 14 * * *'
-    - cron: '35 1 * * 1-5'
-    - cron: '35 4 * * 1-5'
+    # UTC. Shanghai weekdays at 16:13, 18:13 and 22:13. The script checks the exchange calendar.
+    - cron: '13 8,10,14 * * 1-5'
 
 permissions:
   contents: read
@@ -18,6 +17,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      publish: ${{ steps.refresh.outputs.skip != 'true' }}
     permissions:
       contents: write
     steps:
@@ -30,9 +31,11 @@ jobs:
         if: github.event_name != 'push' || contains(github.event.head_commit.message, '[refresh-data]')
         run: node scripts/refresh.mjs
       - run: npm run build
+        if: steps.refresh.outputs.skip != 'true'
       - run: npm test
+        if: steps.refresh.outputs.skip != 'true'
       - name: Save verified changes
-        if: steps.refresh.outcome == 'success'
+        if: steps.refresh.outcome == 'success' && steps.refresh.outputs.skip != 'true'
         run: |
           git add data/source docs/data 创业板指点位与周期_展示页.html
           if ! git diff --cached --quiet; then
@@ -42,10 +45,12 @@ jobs:
             git push
           fi
       - uses: actions/upload-pages-artifact@v3
+        if: steps.refresh.outputs.skip != 'true'
         with:
           path: docs
   deploy:
     needs: build
+    if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

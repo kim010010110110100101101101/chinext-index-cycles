@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import {validate} from './feeds.mjs';
-import {study} from '../docs/assets/research.js';
+import {study,startYear} from '../docs/assets/research.js';
+import {contributionHistory} from '../docs/assets/strategy.js';
 
 const read=path=>fs.readFileSync(path,'utf8').replaceAll('\r\n','\n');
 const save=(path,body)=>fs.writeFileSync(path,body.replaceAll('\r\n','\n'));
@@ -10,9 +11,13 @@ if (status.asOf!==source.rows.at(-1)[0]) throw Error('状态与行情日期不�
 const archive=JSON.stringify({...source,status});
 save('docs/data/archive.json',archive+'\n');
 const views=study(source);
-save('docs/data/periods.json',JSON.stringify({code:source.code,asOf:status.asOf,views},
+const contribution=contributionHistory(source).get(status.asOf);
+if(process.env.GITHUB_STEP_SUMMARY){
+  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,`创业板 ETF 定投参考 · ${status.asOf} · ${contribution.label} · 自 ${contribution.since} 起\n`);
+}
+save('docs/data/periods.json',JSON.stringify({code:source.code,asOf:status.asOf,startYear,contribution,views},
   (k,x)=>typeof x==='number'?Number(x.toFixed(10)):x,2)+'\n');
-const js=['research','chart','app'].map(name=>read('docs/assets/'+name+'.js')
+const js=['research','strategy','chart','app'].map(name=>read('docs/assets/'+name+'.js')
   .replace(/^import .*;$/gm,'').replace(/^export /gm,'')).join('\n');
 const offline=read('docs/index.html')
   .replace('<link rel="stylesheet" href="assets/style.css">',()=>'<style>'+read('docs/assets/style.css')+'</style>')

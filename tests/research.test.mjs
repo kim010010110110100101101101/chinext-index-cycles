@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {validate,toBars,exchangeBars,endOfDay,sseTarget,mergeBars,coversSessions} from '../scripts/feeds.mjs';
+import {validate,toBars,exchangeBars,endOfDay,skipClosedDay,sseTarget,mergeBars,coversSessions} from '../scripts/feeds.mjs';
+import {timeline} from '../docs/assets/chart.js';
+import {classify,planRules,contributionHistory,awaitingClose} from '../docs/assets/strategy.js';
 import {aggregate,study,bucket,shiftMonth,runs,swings} from '../docs/assets/research.js';
 
 const archive=JSON.parse(fs.readFileSync('data/source/daily.json','utf8'));
@@ -52,8 +54,8 @@ test('offline reuse requires the complete calendar tail without gaps or newer se
 });
 
 test('China cutoff excludes intraday quotes and handles long closures',()=>{
-  assert.equal(endOfDay(new Date('2026-02-01T11:59:59Z')),'2026-01-31');
-  assert.equal(endOfDay(new Date('2026-02-01T12:00:00Z')),'2026-02-01');
+  assert.equal(endOfDay(new Date('2026-02-01T07:59:59Z')),'2026-01-31');
+  assert.equal(endOfDay(new Date('2026-02-01T08:00:00Z')),'2026-02-01');
   const js='var systemDate_global = "2027-01-03"; var whetherTradeDate_global=false; var lastTradeDate_global="2026-12-31";';
   assert.equal(sseTarget(js,new Date('2027-01-03T14:00:00Z')),'2026-12-31');
   assert.throws(()=>sseTarget(js,new Date('2027-01-04T00:05:00Z')));
@@ -122,6 +124,11 @@ test('published files contain only the single index archive and period statistic
   assert.equal(built.status.asOf,archive.rows.at(-1)[0]);
   const json=JSON.parse(fs.readFileSync('docs/data/periods.json','utf8'));
   assert.deepEqual(fs.readdirSync('docs/data').sort(),['archive.json','periods.json']);
+  assert.equal(json.startYear,2000);
+  const signal=contributionHistory(archive).get(json.asOf);
+  assert.equal(json.contribution.state,signal.state);
+  assert.equal(json.contribution.date,json.asOf);
+  near(json.contribution.ma250,signal.ma250);
   const current=study(archive);
   for (const f of ['day','week','month','year']){
     const view=json.views[f];
@@ -157,12 +164,12 @@ test('annual bars use the last close of the previous calendar year and exclude t
   assert.deepEqual([stats.up,stats.down,stats.complete],[8,7,15]);
   assert.equal(stats.streaks.at(-1).date,'2025-12-31');
 });
-test('the twenty-year window rolls at the first session of the next year, including the current year only once',()=>{
+test('year series keeps all available observations since 2000 without rolling old years off',()=>{
   const bars=Array.from({length:23},(_,i)=>[String(2005+i)+'-12-31',100,103,99,101,700]);
-  const twenty=aggregate(bars,'year');
-  assert.deepEqual([twenty.length,twenty[0].label,twenty.at(-1).label,twenty.at(-1).partial],[20,'2008','2027',false]);
+  const all=aggregate(bars,'year');
+  assert.deepEqual([all.length,all[0].label,all.at(-1).label,all.at(-1).partial],[22,'2006','2027',false]);
   const next=aggregate([...bars,['2028-01-04',102,105,100,104,998]],'year');
-  assert.deepEqual([next.length,next[0].label,next.at(-1).label,next.at(-1).partial],[20,'2009','2028',true]);
+  assert.deepEqual([next.length,next[0].label,next.at(-1).label,next.at(-1).partial],[23,'2006','2028',true]);
   assert.equal(next.at(-1).change,3);
   const replay=study(archive,'2020-05-06').year;
   assert.equal(replay.rows.length,11);
@@ -245,5 +252,81 @@ test('replay counts only actual trading days, including a partial year and exclu
       assert.equal(r.volume,lots);
       assert.equal(r.dailyVolume,lots);
     }
+  }
+});
+
+test('only scheduled closed days without missing sessions can skip publication',()=>{
+  const sampleOld={rows:archive.rows.filter(r=>r[0]<=sample)};
+  const recent=sampleOld.rows.slice(-25).map(r=>r[0]);
+  const friday=new Date('2026-12-25T08:13:00Z'),sunday=new Date('2026-12-27T14:13:00Z');
+  assert.equal(skipClosedDay(friday,sampleOld,recent),false);
+  assert.equal(skipClosedDay(sunday,sampleOld,recent),true);
+  assert.equal(skipClosedDay(sunday,{rows:sampleOld.rows.slice(0,-1)},recent),false);
+  const clock='var systemDate_global = "2026-12-25"; var whetherTradeDate_global=true; var lastTradeDate_global="2026-12-24";';
+  assert.equal(sseTarget(clock,friday),sample);
+  assert.equal(sseTarget(clock,new Date('2026-12-25T07:05:00Z')),'2026-12-24');
+  const workflow=fs.readFileSync('.github/workflows/pages.yml','utf8');
+  assert.match(workflow,/cron: '13 8,10,14 \* \* 1-5'/);
+});
+
+test('the year axis starts at 2000 and leaves every pre-launch quote blank',()=>{
+  const annual=timeline(views.year.rows,'year');
+  assert.equal(annual.length,27);
+  assert.deepEqual(annual.map(r=>r.label),Array.from({length:27},(_,i)=>String(i+2000)));
+  assert.ok(annual.slice(0,10).every(r=>r.unpublished && r.close==null && r.volume==null));
+  assert.deepEqual(annual.slice(10),views.year.rows);
+  assert.equal(views.year.stats.days,4025);
+  assert.equal(timeline(views.month.rows,'month').length,120);
+  const bars=['1998','1999','2000','2001'].map(y=>[y+'-12-31',100,105,99,104,1000]);
+  assert.deepEqual(aggregate(bars,'year').map(r=>r.label),['2000','2001']);
+});
+
+test('show prior signals as pending only once a new weekday close is due in China',()=>{
+  const after=iso=>awaitingClose(sample,Date.parse(iso));
+  assert.equal(after('2026-12-25T10:00:00Z'),false);
+  assert.equal(after('2026-12-27T22:00:00Z'),false);
+  assert.equal(after('2026-12-28T07:59:59Z'),false);
+  assert.equal(after('2026-12-28T08:00:00Z'),true);
+  assert.equal(after('2027-01-02T08:00:00Z'),true);
+});
+
+test('contribution rules respect exact boundaries and require both risk signals for a half contribution',()=>{
+  const check=(close,short=100)=>classify(close*100,short*100*60,100*100*250);
+  assert.equal(check(135),'trim');
+  assert.equal(check(134.99),'pause');
+  assert.equal(check(120),'pause');
+  assert.equal(check(119.99),'normal');
+  assert.equal(check(80),'half');
+  assert.equal(check(80.01),'normal');
+  assert.equal(check(80,80),'normal');
+  assert.equal(check(78,75),'normal');
+  assert.equal(planRules.trim.fraction,0);
+  assert.equal(planRules.pause.fraction,0);
+  assert.equal(planRules.normal.fraction,1);
+  assert.equal(planRules.half.fraction,.5);
+});
+
+test('signals use only past daily closes and exclude the index base day',()=>{
+  const signals=contributionHistory(archive,sample);
+  assert.equal(signals.size,4025);
+  const first=signals.get('2010-06-01');
+  assert.equal(first.count,1);
+  assert.equal(first.fraction,null);
+  assert.equal(first.ma250,null);
+  assert.equal(signals.get(archive.rows[249][0]).state,'waiting');
+  assert.notEqual(signals.get(archive.rows[250][0]).state,'waiting');
+  const last=signals.get(sample);
+  assert.equal(last.state,'half');
+  assert.equal(last.since,'2026-10-20');
+  near(last.ma60,2511.026);
+  near(last.ma250,3293.94048);
+  near(last.deviation,2189.33/3293.94048-1);
+  near(last.drawdown,2189.33/4371.99-1);
+  for(const [date,state] of [['2026-06-30','trim'],['2026-07-09','pause'],['2026-10-19','normal'],['2026-10-20','half']]){
+    const past=contributionHistory(archive,date);
+    assert.equal(past.get(date).state,state);
+    assert.deepEqual(past.get(date),signals.get(date));
+    assert.ok(!past.has(sample));
+    assert.deepEqual(past.get(date),contributionHistory({rows:archive.rows.filter(r=>r[0]<=date)}).get(date));
   }
 });

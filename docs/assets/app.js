@@ -1,4 +1,5 @@
-import {study,periods,swings} from './research.js';
+import {planRules,contributionHistory,awaitingClose} from './strategy.js';
+import {study,periods,swings,startYear} from './research.js';
 import {num,delta,pct,spark,plot,volumeText} from './chart.js';
 
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -9,9 +10,9 @@ let freq=Object.hasOwn(periods,query.get('freq'))?query.get('freq'):'month';
 let date=days.includes(query.get('date'))?query.get('date'):latest;
 let mode=query.get('chart')==='line'?'line':'candle', showMA=query.get('ma')!=='0';
 let threshold=[5,10,15,20].includes(+query.get('threshold'))?+query.get('threshold'):10;
-let views,observer;
+let views,observer,signals,stale;
 const offsets=new Map();
-const band={day:'近 3 个月',week:'近 1 年',month:'近 10 年',year:'近 20 年'};
+const band={day:'近 3 个月',week:'近 1 年',month:'近 10 年',year:startYear+' 年起'};
 const current={day:'当日',week:'本周',month:'本月',year:'本年'};
 const tone=x=>x>0?'up':x<0?'down':'';
 const dir=x=>x>0?'上涨':x<0?'下跌':'持平';
@@ -22,6 +23,38 @@ const tabs=()=>`<div class="switch freq" role="group" aria-label="观察周期">
 const display=x=>x==null?'—':pct(x,false);
 const volumeCell=v=>`<span title="${Math.round(v).toLocaleString('en-US')} 手">${volumeText(v)}</span>`;
 const summaryPair=(key,val)=>`<div class="row"><span>${key}</span><b>${val}</b></div>`;
+
+function rules(selected){
+  return `<div class="rule-grid">${['normal','half','pause','trim'].map(state=>{
+    const rule=planRules[state];
+    return `<div class="rule${state===selected?' applicable':''}"><b>${rule.label}</b><span>${rule.condition}</span>
+       <p>${rule.action}</p></div>`;
+  }).join('')}</div>
+  ${selected==='half'?'<p class="note">当收盘重新达到 60 日均线，或高于 250 日均线的 80% 时，退出减半状态。未触发高位规则时，恢复正常定投。</p>':''}
+  <p class="note">按预先选定的周或月定投日执行一次，使用此前最近一次收盘信号。每个交易日收盘后更新，切换图表周期不影响判断。若已到个人仓位上限，先暂停新增。减仓只处理超配部分，同一信号不重复减仓。</p>
+  <p class="note">规则使用创业板指 399006 的收盘点位，适用于跟踪该指数的 ETF。阈值是控制新增投入节奏的研究假设，未经收益优化。未计入费率、跟踪误差、溢折价及个人投资期限，指数仍可能继续下跌。</p>`;
+}
+function planCard(){
+  const s=signals.get(date),rule=planRules[s.state];
+  const outdated=date===latest && stale;
+  const caption=date!==latest?'历史复盘':outdated?'上次收盘':'收盘参考';
+  const status=outdated?'待更新':s.label;
+  const description=outdated?`最近信号为“${s.label}”，请等待更新后再判断。`:rule.action;
+  const reason=s.state==='waiting'?`已收录 ${s.count} 个交易日，需要 250 日。`:
+    `${rule.phase} · ${s.since} 起 · ${rule.condition}`;
+  return `<section class="card plan" data-state="${outdated?'stale':s.state}" aria-label="创业板 ETF 定投参考">
+    <div class="plan-row">
+      <div class="verdict">
+        <div class="plan-head"><h2>创业板 ETF 定投</h2><b class="flag">${status}</b><small>${caption} · ${s.date}</small></div>
+        <p>${description}</p><small>${reason}</small>
+      </div>
+      <div class="plan-stats">
+        ${[['60 日均线',num(s.ma60)],['250 日均线',num(s.ma250)],['偏离 250 日均线',pct(s.deviation)],['距 250 日收盘高点',pct(s.drawdown)]].map(([k,v])=>`<div>${k}<b>${v}</b></div>`).join('')}
+      </div>
+    </div>
+    <details><summary>定投规则与风险</summary>${rules(outdated?null:s.state)}</details>
+  </section>`;
+}
 
 function cards(){
   return `<div class="cards">${Object.entries(views).map(([k,{rows}])=>{
@@ -37,7 +70,7 @@ function cards(){
 function sidebar(s) {
   return `<aside class="card panel insight">
     <div class="row"><h2>区间位置</h2><small>${band[freq]}</small></div>
-    ${freq==='year'&&views.year.rows[0].inaugural?'<p class="origin">指数于 2010 年 6 月发布，首年仅含发布后行情。</p>':''}
+    ${freq==='year'&&views.year.rows[0].inaugural?'<p class="origin">2000—2009 年指数尚未发布。实际数据自 2010-06-01 起，统计和导出仅含已发布行情。</p>':''}
     <div class="metric"><strong>${s.position==null?'—':(100*s.position).toFixed(1)+'%'}</strong><span>收盘在高低点之间的位置</span></div>
     <div class="range">${s.position==null?'':`<i style="left:${100*s.position}%"></i>`}</div>
     <div class="row ends"><div>最低 ${num(s.low)}<small>${s.lowDate}</small></div><div>最高 ${num(s.high)}<small>${s.highDate}</small></div></div>
@@ -59,10 +92,10 @@ function sidebar(s) {
 function market() {
   const {rows,stats}=views[freq],last=rows.at(-1);
   const short=r=>freq==='day'?r.date.slice(5):freq==='year'?r.label:r.date.slice(0,7).replace('-','.');
-  $('#content').innerHTML=cards()+`<div class="main-grid">
+  $('#content').innerHTML=cards()+planCard()+`<div class="main-grid">
     <section class="card panel chart">
       <div class="row"><h2>点位走势</h2>${tabs()}</div>
-      <div class="sub">${band[freq]} · ${rows[0].from} 至 ${last.date} · ${rows.length} 期${last.partial&&!last.inaugural?'<small class="partial">末期未完结</small>':''}</div>
+      <div class="sub">${band[freq]} · ${freq==='year'?'实际数据 ':''}${rows[0].from} 至 ${last.date} · ${rows.length} 期${last.partial&&!last.inaugural?'<small class="partial">末期未完结</small>':''}</div>
       <div class="row options">
         <div class="switch chart-mode" role="group" aria-label="图表类型">
           <button data-mode="candle" aria-pressed="${mode==='candle'}">K 线</button><button data-mode="line" aria-pressed="${mode==='line'}">收盘线</button>
@@ -86,13 +119,13 @@ function market() {
     <section class="card panel data-table">
       <div class="row"><h2>分期明细 <small>${periods[freq]}线 · ${rows.length} 期</small></h2>
         <button id="download" class="outline"><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 12v5h14v-5"/></svg>导出 CSV</button></div>
-      ${table('周期|截止日|开盘|最高|最低|收盘|涨跌点数|涨跌幅|振幅|成交量'+(freq==='day'?'':'|日均成交量')+'|交易日数',rows.slice().reverse().map(r=>`<tr>
-        <td>${r.label}${pending(r)}</td><td>${dateLink(r.date)}</td>
+      ${table('周期|截止日|定投参考|开盘|最高|最低|收盘|涨跌点数|涨跌幅|振幅|成交量'+(freq==='day'?'':'|日均成交量')+'|交易日数',rows.slice().reverse().map(r=>`<tr>
+        <td>${r.label}${pending(r)}</td><td>${dateLink(r.date)}</td><td class="plan-cell">${signals.get(r.date).label}</td>
         <td>${num(r.open)}</td><td title="${r.highDate}">${num(r.high)}</td><td title="${r.lowDate}">${num(r.low)}</td><td><b>${num(r.close)}</b></td>
         <td class="${tone(r.change)}">${delta(r.change)}</td><td class="${tone(r.change)}">${pct(r.rate)}</td>
         <td>${display(r.amplitude)}</td><td>${volumeCell(r.volume)}</td>
         ${freq==='day'?'':`<td>${volumeCell(r.dailyVolume)}</td>`}<td>${r.days}</td></tr>`),'limit')}
-      <p class="note">点击截止日复盘。区间起算点为 ${rows[0].base} 的 ${num(rows[0].previous)} 点。${rows[0].inaugural?'发布首期仅覆盖 2010-06-01 起的实际行情，按发布基点计算涨跌。':''}</p>
+      <p class="note">点击截止日复盘。定投参考按各期截止日的日线计算，供下一次定投时参考。区间起算点为 ${rows[0].base} 的 ${num(rows[0].previous)} 点。${rows[0].inaugural?'发布首期仅覆盖 2010-06-01 起的实际行情，按发布基点计算涨跌。':''}</p>
     </section>`;
   const key=date+'-'+freq;
   observer=plot(rows.map(r=>({...r,short:short(r)})),mode,showMA,freq,offsets.get(key),x=>offsets.set(key,x));
@@ -100,9 +133,10 @@ function market() {
   $('#download').onclick=()=>csv(rows);
 }
 function csv(rows) {
-  const header=['创业板指399006周期','前收盘日','首个交易日','截止日','交易日数','周期状态','前收盘','开盘','最高','最高日期','最低','最低日期','收盘','涨跌点数','涨跌幅(%)','振幅(%)','MA5','MA10','成交量(手)','日均成交量(手)'];
+  const header=['创业板指399006周期','前收盘日','首个交易日','截止日','交易日数','周期状态','前收盘','开盘','最高','最高日期','最低','最低日期','收盘','涨跌点数','涨跌幅(%)','振幅(%)','MA5','MA10','成交量(手)','日均成交量(手)','截止日定投参考','计划投入比例(%)'];
   const cells=rows.map(r=>[r.label,r.base,r.from,r.date,r.days,r.inaugural?'发布首期':r.partial?'未完结':'完整',r.previous,r.open,r.high,r.highDate,r.low,r.lowDate,r.close,
-    r.change,(r.rate*100).toFixed(6),(r.amplitude*100).toFixed(6),r.ma5?.toFixed(2)??'',r.ma10?.toFixed(2)??'',r.volume,r.dailyVolume.toFixed(2)]);
+    r.change,(r.rate*100).toFixed(6),(r.amplitude*100).toFixed(6),r.ma5?.toFixed(2)??'',r.ma10?.toFixed(2)??'',r.volume,r.dailyVolume.toFixed(2),signals.get(r.date).label,
+    signals.get(r.date).fraction==null?'':signals.get(r.date).fraction*100]);
   const blob=new Blob(['\ufeff'+[header,...cells].map(r=>r.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
   const link=document.createElement('a');
   link.href=URL.createObjectURL(blob);
@@ -148,15 +182,18 @@ function method(){
   $('#content').innerHTML=`<section class="card panel prose">
     <h2>创业板指 · 399006</h2>
     <p>只研究深圳证券交易所创业板指的点位与成交量。最新收盘日 ${latest}，共 ${days.length} 个交易日，基日为 ${data.rows[0][0]}，基点为 1,000 点。本次更新的日线来源为${data.status.source}，交易日核对使用${data.status.calendar}。备选日历指数只用于核对开市日期。</p>
-    <p>优先使用<a href="https://quote.eastmoney.com/zs399006.html">东方财富</a>日线，备用来源为<a href="https://www.szse.cn/">深交所</a>近期日线，仅补充新增交易日。交易日优先采用深交所日历。每天北京时间 22:13 更新，工作日 09:35 和 12:35 补查。20 时前排除当天行情，缺少交易日、点位或成交量异常时保留上一版。<a href="https://github.com/kim010010110110100101101101/chinext-index-cycles/actions">查看运行记录</a></p>
+    <p>优先使用<a href="https://quote.eastmoney.com/zs399006.html">东方财富</a>日线，备用来源为<a href="https://www.szse.cn/">深交所</a>近期日线，仅补充新增交易日。交易日优先采用深交所日历。GitHub Actions 每周一至周五北京时间 16:13 更新，18:13 和 22:13 补查。按交易日历跳过无新增行情的休市日，实际执行可能受队列影响。16 时前排除当天行情，缺少交易日、点位或成交量异常时保留上一版。<a href="https://github.com/kim010010110110100101101101/chinext-index-cycles/actions">查看运行记录</a></p>
     <h2>点位与周期</h2>
-    <p>自 ${days[0]} 起保存每日开盘、最高、最低、收盘和成交量。日线看近 3 个月，周线看近 1 年，月线看近 10 年，年线看近 20 年。日线和 ISO 周线按期末日期筛选，保留完整首周。月线取最近 120 个自然月，年线取最近 20 个自然年，均包含当前周期，历史不足时按已有数据展示。年度涨跌以上年最后交易日收盘为基准。按<a href="https://www.szse.cn/api/report/ShowReport/data?SHOWTYPE=JSON&amp;CATALOGID=1812&amp;TABKEY=tab1&amp;txtQueryDate=399006">深交所指数列表</a>，创业板指于 2010-06-01 发布。首年从发布日开始，以基点计算涨跌。发布首年和首周不计入完整周期统计。复盘只使用所选日期及此前的记录，非交易日回退到最近的前一个交易日。</p>
+    <p>自 ${days[0]} 起保存每日开盘、最高、最低、收盘和成交量。日线看近 3 个月，周线看近 1 年，月线看近 10 年，年线时间轴从 2000 年开始。日线和 ISO 周线按期末日期筛选，保留完整首周。月线取最近 120 个自然月。年线保留 2000 年以来已有的全部年份，含当年。2000—2009 年没有创业板指行情，图表标明空档，统计和导出不计入这些年份。年度涨跌以上年最后交易日收盘为基准。按<a href="https://www.szse.cn/api/report/ShowReport/data?SHOWTYPE=JSON&amp;CATALOGID=1812&amp;TABKEY=tab1&amp;txtQueryDate=399006">深交所指数列表</a>，创业板指于 2010-06-01 发布。首年从发布日开始，以基点计算涨跌。发布首年和首周不计入完整周期统计。复盘只使用所选日期及此前的记录，非交易日回退到最近的前一个交易日。</p>
     <p>图表默认停在所选日期的末期。数据超过一屏时，可以按住图表左右拖动、在手机上滑动或拖动时间滑条。左右方向键逐期查看，Home 和 End 跳至两端。拖动只改变图上显示的时间，区间统计和导出保留全部所选周期。</p>
     <p>各期取第一天开盘、最后一天收盘和期内盘中最高最低点。遇相同极值记录最后出现日。涨跌点数为期末收盘减上期收盘，涨跌幅再除以上期收盘。振幅为最高与最低点之差除以上期收盘。区间位置为（当前收盘 − 区间最低）÷（区间最高 − 区间最低），并非历史分位数。</p>
     <p>K 线和成交量柱的红色表示收盘高于开盘，绿色表示低于开盘。卡片与明细用红绿表示与前收盘相比的涨跌，颜色可能与 K 线不同。蓝色虚线标示最新收盘。MA5、MA10 为最近 5、10 期收盘的算术平均，随周期切换，历史不足时留空。</p>
     <h2>成交量</h2>
     <p>量柱对应 399006 行情中的成交量，单位为手。周、月、年成交量按期内各交易日加总。日均成交量等于总量除以实际交易日数，未完结期只统计到所选日期。移动鼠标或点按量柱可查看精确手数，CSV 也保留原始手数。</p>
     <p>部分早期月份的东方财富和深交所成交量有差异，历史数据统一按东方财富日线汇总。跨年比较时请留意这一差异。</p>
+    <h2>创业板 ETF 定投参考</h2>
+    <p>60 日和 250 日均线分别取截至所选收盘日最近 60、250 个交易日收盘的算术平均。偏离幅度为收盘点位除以 250 日均线再减 1。距高点的幅度用最近 250 个交易日的最高收盘计算，用于了解回撤程度。样本不足 250 日时不生成信号。判断使用未四舍五入的数值。</p>
+    ${rules()}
     <h2>连续涨跌与波段</h2>
     <p>周五、自然月末、年末前的最后一期暂标未完结。遇末日休市，在下一期出现时确认。图表和均线包括暂未完结期，涨跌分布、连续期数只用完整期。持平会中断连涨或连跌。平均涨跌幅为各期算术平均。</p>
     <p>波段用全部可用日收盘识别，与图表窗口独立。从起点跟踪最高及最低收盘。首次反向波动达到阈值时确认一个起始极值，此后交替跟踪新高或新低，直到反向幅度达标才确认上一个极值，同价取最近一天。交易日间隔不含起点日。未确认的末段展示至所选日的净变化，确认前的首段不统计。</p>
@@ -181,6 +218,7 @@ function render() {
   views=study(data,date);
   $$('nav a').forEach(a=>a.hash==='#'+page?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   const i=days.indexOf(date);
+  if(signals?.size!==i+1)signals=contributionHistory(data,date);
   $('#date').value=date;
   $('#next').disabled=i===days.length-1;
   $('#previous').disabled=!i;
@@ -193,11 +231,11 @@ function render() {
   if (!showMA) url.searchParams.set('ma','0');
   if (threshold!==10) url.searchParams.set('threshold',threshold);
   if (location.protocol!=='file:') history.replaceState(null,'',url);
-  const stale=Date.now()-Date.parse(latest+'T20:00:00+08:00')>4*86400000;
+  stale=awaitingClose(latest);
   $('#fresh').textContent='数据截至 '+latest;
   $('#fresh').classList.toggle('stale',stale);
   $('#notice').hidden=!stale && date===latest;
-  $('#notice').textContent=date!==latest?'正在复盘 '+date+' 的收盘数据。':'最新收盘距今超过四天，可能遇到长假或更新延迟。请查看数据说明及运行记录。';
+  $('#notice').textContent=date!==latest?'正在复盘 '+date+' 的收盘数据。':'尚无新的收盘记录，可能遇到节假日休市或更新延迟。请查看数据说明及运行记录。';
   const last=views.day.rows.at(-1);
   $('#close').innerHTML=`<strong>${num(last.close)}</strong> 点 <span class="${tone(last.rate)}">${pct(last.rate)}</span>`;
   ({market,research,method})[page]();

@@ -1,6 +1,20 @@
 {
   "code": "399006",
   "asOf": "2026-12-25",
+  "startYear": 2000,
+  "contribution": {
+    "date": "2026-12-25",
+    "close": 2189.33,
+    "count": 4025,
+    "state": "half",
+    "label": "减半定投",
+    "fraction": 0.5,
+    "since": "2026-10-20",
+    "ma60": 2511.026,
+    "ma250": 3293.94048,
+    "deviation": -0.3353462173,
+    "drawdown": -0.4992371895
+  },
   "views": {
     "day": {
       "rows": [

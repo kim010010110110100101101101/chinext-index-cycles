@@ -1,15 +1,24 @@
 import fs from 'node:fs';
 import {setDefaultAutoSelectFamilyAttemptTimeout} from 'node:net';
-import {firstSession,code,calendar,east,szseBars,validate,mergeBars,FeedUnavailable,coversSessions} from './feeds.mjs';
+import {firstSession,code,calendar,skipClosedDay,east,szseBars,validate,mergeBars,FeedUnavailable,coversSessions} from './feeds.mjs';
 
 // Allow a remote runner time to connect before Node tries the next address.
 setDefaultAutoSelectFamilyAttemptTimeout(3000);
 const path='data/source/daily.json';
 const old=fs.existsSync(path)?validate(JSON.parse(fs.readFileSync(path,'utf8'))):null;
 const from=old?.rows.at(-25)?.[0]??firstSession;
-const {sessions,name}=await calendar(new Date(),from);
+const now=new Date();
+const {sessions,name}=await calendar(now,from);
 const until=sessions.at(-1);
 if (sessions[0]!==from || !until || (old && old.rows.at(-1)[0]>until)) throw Error('交易日历不全或过期');
+
+if (process.env.GITHUB_EVENT_NAME==='schedule' && skipClosedDay(now,old,sessions)) {
+  const message=`${name}未发现新增交易日，已有数据截至 ${until}，跳过本次发布。`;
+  console.log(message);
+  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT,'skip=true\n');
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,message+'\n');
+  process.exit(0);
+}
 
 let source='东方财富', current;
 try {

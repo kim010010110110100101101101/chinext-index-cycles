@@ -28,7 +28,7 @@ export function chinaDate(now) {
 }
 export function endOfDay(now) {
   const iso = chinaDate(now);
-  return (+iso.slice(11,13) >= 20 ? iso : chinaDate(new Date(+now-86400000))).slice(0,10);
+  return (+iso.slice(11,13) >= 16 ? iso : chinaDate(new Date(+now-86400000))).slice(0,10);
 }
 export function toBars(rows, instrument, from, until) {
   const result = new Map();
@@ -94,6 +94,10 @@ async function szse(now) {
   }))).flat();
   if (!days.some(r=>r.jyrq===today)) throw Error('深交所日历过期');
   return days.filter(r=>r.jybz==='1' && r.jyrq<=endOfDay(now)).map(r=>r.jyrq).sort();
+}
+// Skip scheduled runs on exchange holidays, but still catch up a missed session.
+export function skipClosedDay(now,archive,sessions) {
+  return sessions.at(-1)<endOfDay(now) && coversSessions(archive,sessions);
 }
 // An official clock can confirm a long closure when both quote feeds look stale.
 export function sseTarget(js, now) {

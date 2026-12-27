@@ -1,3 +1,5 @@
+import {startYear} from './research.js';
+
 const format=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 export const num=v=>v==null?'—':format.format(v);
 export const volumeText=v=>v>=1e8?num(v/1e8)+' 亿手':v>=1e4?num(v/1e4)+' 万手':Math.round(v).toLocaleString('en-US')+' 手';
@@ -20,7 +22,19 @@ export function geometry(viewWidth,n,freq) {
   return {width,step:width/n,travel:width-viewWidth};
 }
 
-export function plot(rows,mode,showMA,freq,initial=1,remember=()=>{}) {
+// Padded ticks are display labels only. They never enter price, volume or MA series.
+export function timeline(quotes,freq) {
+  if(freq!=='year' || !quotes.length)return quotes;
+  const count=Math.max(0,Number(quotes[0].label)-startYear);
+  const gap=Array.from({length:count},(_,i)=>{
+    const label=String(startYear+i);
+    return {label,short:label,unpublished:true};
+  });
+  return gap.concat(quotes);
+}
+
+export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{}) {
+  const rows=timeline(quotes,freq),gap=rows.length-quotes.length;
   const el=document.querySelector('.plot'),nav=document.querySelector('.navigator');
   const slider=nav.querySelector('.pan'),range=nav.querySelector('.shown');
   const back=nav.querySelector('.earlier'),forward=nav.querySelector('.later'),end=nav.querySelector('.to-end');
@@ -33,16 +47,17 @@ export function plot(rows,mode,showMA,freq,initial=1,remember=()=>{}) {
     const compact=w<500,left=compact?44:58,top=12,view=w-left;
     const volumeBottom=h-30,volumeHeight=compact?62:80;
     const volumeTop=volumeBottom-volumeHeight,bottom=volumeTop-38;
-    const peakVolume=Math.max(...rows.map(r=>r.volume));
+    const peakVolume=Math.max(...quotes.map(r=>r.volume));
     const scale=10**Math.floor(Math.log10(peakVolume));
     const ceiling=Math.ceil(peakVolume/scale*2)*scale/2;
     const barHeight=r=>Math.max(1,volumeHeight*r.volume/ceiling);
     const {width,step,travel}=geometry(view,n,freq);
     const x=i=>(i+.5)*step;
+    const quoteX=i=>x(gap+i);
     const keys=showMA?['ma5','ma10']:[];
     if(mode==='line')keys.unshift('close');
     // Keep the same y-axis while the time axis moves.
-    const values=rows.flatMap(r=>[r.high,r.low,...keys.map(k=>r[k])]).filter(v=>v!=null);
+    const values=quotes.flatMap(r=>[r.high,r.low,...keys.map(k=>r[k])]).filter(v=>v!=null);
     const low=Math.min(...values),high=Math.max(...values);
     const target=(high-low||10)/5;
     const magnitude=10**Math.floor(Math.log10(target));
@@ -73,40 +88,46 @@ export function plot(rows,mode,showMA,freq,initial=1,remember=()=>{}) {
       axis+=text(left-8,yTick+4,label);
       svg+=line(0,yTick,width,yTick,'#e1e8f2',f?'4 4':'');
     }
-    rows.forEach((r,i)=>{
+    quotes.forEach((r,i)=>{
       const height=barHeight(r);
-      svg+=`<rect class="volume-bar" x="${x(i)-body/2}" y="${volumeBottom-height}" width="${body}" height="${height}" fill="${candleColor(r)}" rx=".7"/>`;
+      svg+=`<rect class="volume-bar" x="${quoteX(i)-body/2}" y="${volumeBottom-height}" width="${body}" height="${height}" fill="${candleColor(r)}" rx=".7"/>`;
     });
     if(mode==='candle'){
-      rows.forEach((r,i)=>{
-        const xx=x(i),color=candleColor(r);
+      quotes.forEach((r,i)=>{
+        const xx=quoteX(i),color=candleColor(r);
         svg+=line(xx,y(r.high),xx,y(r.low),color);
         svg+=`<rect class="candle" x="${xx-body/2}" y="${y(Math.max(r.open,r.close))}" width="${body}" height="${Math.max(1.4,Math.abs(y(r.close)-y(r.open)))}" fill="${color}" rx=".7"/>`;
       });
     }
     for(const key of keys){
-      const pts=rows.map((r,i)=>r[key]==null?'':x(i).toFixed(2)+','+y(r[key]).toFixed(2)).filter(Boolean);
+      const pts=quotes.map((r,i)=>r[key]==null?'':quoteX(i).toFixed(2)+','+y(r[key]).toFixed(2)).filter(Boolean);
       if(!pts.length) continue;
-      if(key==='close') svg+=`<defs><linearGradient id="area" x2="0" y2="1"><stop stop-color="#487cff" stop-opacity=".15"/><stop offset="1" stop-color="#487cff" stop-opacity="0"/></linearGradient></defs><polygon fill="url(#area)" points="${x(0)},${bottom} ${pts.join(' ')} ${x(n-1)},${bottom}"/>`;
+      if(key==='close') svg+=`<defs><linearGradient id="area" x2="0" y2="1"><stop stop-color="#487cff" stop-opacity=".15"/><stop offset="1" stop-color="#487cff" stop-opacity="0"/></linearGradient></defs><polygon fill="url(#area)" points="${quoteX(0)},${bottom} ${pts.join(' ')} ${x(n-1)},${bottom}"/>`;
       svg+=`<polyline points="${pts.join(' ')}" fill="none" stroke="${colors[key]}" stroke-width="${key==='close'?2.4:1.7}" stroke-linecap="round" stroke-linejoin="round"/>`;
       if(key==='close'||pts.length===1)svg+=`<circle cx="${x(n-1)}" cy="${y(rows.at(-1)[key])}" r="3.5" fill="${colors[key]}"/>`;
     }
     const yy=y(rows.at(-1).close);
-    svg+=line(0,yy,width,yy,'#799ae8','3 4');
+    svg+=line(gap*step,yy,width,yy,'#799ae8','3 4');
     el.innerHTML=`<svg class="fixed-axis" width="${left}" height="${h}" aria-hidden="true">${axis}</svg>
       <div class="viewport" tabindex="-1"><svg width="${width}" height="${h}" aria-hidden="true">${svg}<g class="focus"></g></svg></div>
+      ${gap?`<div class="before-launch" style="left:${left}px;top:${top}px;bottom:${h-bottom}px"><span>${startYear} – ${+quotes[0].label-1}<br>创业板指尚未发布</span></div>`:''}
       <div class="volume-key" style="top:${bottom+9}px"></div>
       <div class="tip" role="status" hidden></div>`;
     const scroller=el.querySelector('.viewport'),focus=el.querySelector('.focus'),tip=el.querySelector('.tip');
     const key=el.querySelector('.volume-key'),bars=scroller.querySelectorAll('.volume-bar');
+    const before=el.querySelector('.before-launch');
     let activeBar,volumeIndex;
     function showVolume(i,highlight=false){
       if(volumeIndex===i && Boolean(activeBar)===highlight)return;
       volumeIndex=i;
       const r=rows[i];
       activeBar?.classList.remove('active');
-      activeBar=highlight?bars[i]:null;
+      activeBar=highlight?bars[i-gap]:null;
       activeBar?.classList.add('active');
+      if(r.unpublished){
+        key.innerHTML=`<span>成交量 —</span><time>${r.label} · 尚未发布</time>`;
+        return;
+      }
       key.innerHTML=`<span>成交量 <b>${volumeText(r.volume)}</b></span>`+
         (freq==='day'?'':`<span>日均 <b>${volumeText(r.dailyVolume)}</b></span>`)+
         `<time>${r.label}</time>`;
@@ -127,8 +148,14 @@ export function plot(rows,mode,showMA,freq,initial=1,remember=()=>{}) {
       showVolume(bounds()[1]);
     }
     function sync(){
-      if(!travel){showVolume(n-1);return;}
       const pos=clamp(scroller.scrollLeft,0,travel);
+      if(before){
+        const size=clamp(gap*step-pos,0,view);
+        before.hidden=!size;
+        before.style.width=size+'px';
+        before.firstElementChild.hidden=size<120;
+      }
+      if(!travel){showVolume(n-1);return;}
       for(const t of ticks){
         t.node.style.visibility=t.x-pos<inset-1 || t.x-pos>view-inset+1?'hidden':'visible';
       }
@@ -159,14 +186,19 @@ export function plot(rows,mode,showMA,freq,initial=1,remember=()=>{}) {
       const r=rows[index],xx=x(index);
       tipScroll=scroller.scrollLeft;
       showVolume(index,true);
-      focus.innerHTML=line(xx,top,xx,volumeBottom,'#7990b2','4 3')+`<circle cx="${xx}" cy="${y(r.close)}" r="4" fill="#3568ec" stroke="white" stroke-width="1.6"/>`;
-      tip.innerHTML=`<b>${r.label}${r.inaugural?' · 发布首期':r.partial?' · 未完结':''}</b>`+
+      focus.innerHTML=line(xx,top,xx,volumeBottom,'#7990b2','4 3');
+      if (r.unpublished){
+        tip.innerHTML=`<b>${r.label} 年 · 指数尚未发布</b><div>首个交易日为 ${quotes[0].from}</div>`;
+      } else {
+        focus.innerHTML+=`<circle cx="${xx}" cy="${y(r.close)}" r="4" fill="#3568ec" stroke="white" stroke-width="1.6"/>`;
+        tip.innerHTML=`<b>${r.label}${r.inaugural?' · 发布首期':r.partial?' · 未完结':''}</b>`+
         (r.days>1?`<div>${r.from} 至 ${r.date}</div>`:'')+
         [['开盘',num(r.open)],['最高',num(r.high)],['最低',num(r.low)],['收盘',num(r.close)],
          ['涨跌',delta(r.change)+' / '+pct(r.rate)],['振幅',pct(r.amplitude,false)],
          ['成交量',r.volume.toLocaleString('en-US')+' 手'],
          ...(freq==='day'?[]:[['日均成交量',volumeText(r.dailyVolume)]]),
          ...(showMA?[['MA5',num(r.ma5)],['MA10',num(r.ma10)]]:[])].map(([name,v])=>`<div>${name}<strong>${v}</strong></div>`).join('');
+      }
       tip.hidden=false;
       const local=left+xx-tipScroll;
       tip.style.left=clamp(local>w*.55?local-tip.offsetWidth-14:local+14,0,w-tip.offsetWidth)+'px';

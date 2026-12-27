@@ -1,4 +1,5 @@
-export const spans = {day:3, week:12, month:120, year:240};
+export const spans = {day:3, week:12, month:120};
+export const startYear = 2000;
 export const periods = {day:'日', week:'周', month:'月', year:'年'};
 export function shiftMonth(date, months) {
   const [y,m,d]=date.split('-').map(Number);
@@ -53,8 +54,8 @@ export function aggregate(bars,freq) {
       row['ma'+n]=i+1<n ? null : mean(all.slice(i+1-n,i+1).map(r=>r.close));
     }
   }
-  // Calendar years and months include the current period, even while it is open.
-  if (freq==='year') return all.slice(-spans.year/12);
+  // Only the chart shows the pre-launch gap. Never create synthetic trading rows.
+  if (freq==='year') return all.filter(r=>Number(r.label)>=startYear);
   if (freq==='month') return all.slice(-spans.month);
   const cutoff=shiftMonth(latest,-spans[freq]);
   return all.filter(r=>r.date>=cutoff);
