@@ -38,6 +38,14 @@ export function classify(date,cents,sum250,previous){
   return watch?{state,watch}:{state};
 }
 
+// A candle ends on its last actual trading day, including during a partial period.
+export function periodReplay(row,signals,pendingDate){
+  if(row.unpublished)return null;
+  if(row.date===pendingDate)return {state:'stale',label:'待更新',fraction:null};
+  const {state,label,operation,fraction}=signals.get(row.date);
+  return {state,label:operation??label,fraction};
+}
+
 export function contributionHistory(archive,asOf=archive.rows.at(-1)[0]){
   const history=new Map();
   const closes=[];

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {validate,toBars,exchangeBars,endOfDay,skipClosedDay,sseTarget,mergeBars,coversSessions} from '../scripts/feeds.mjs';
 import {timeline} from '../docs/assets/chart.js';
-import {classify,planRules,contributionHistory,awaitingClose} from '../docs/assets/strategy.js';
+import {classify,planRules,contributionHistory,awaitingClose,periodReplay} from '../docs/assets/strategy.js';
 import {aggregate,study,bucket,shiftMonth,runs,swings} from '../docs/assets/research.js';
 
 const archive=JSON.parse(fs.readFileSync('data/source/daily.json','utf8'));
@@ -147,11 +147,32 @@ test('the online page ships the same strategy and status replay as the offline p
   assert.equal(online===offline.replace(/^window\.ARCHIVE=.*;\n/m,''),true);
   assert.doesNotMatch(online,/src="assets\/|href="assets\/|window\.ARCHIVE=/);
   assert.match(online,/class="state-replay"/);
-  assert.match(online,/class="state-item"/);
+  assert.match(online,/<span class="state-item"/);
+  assert.doesNotMatch(online,/<button class="state-item"|点击查看最近触发日/);
   assert.match(online,/fetch\('\.\/data\/archive\.json',\{cache:'no-cache'\}\)/);
   for(const state of ['normal','pause','trim','exit']){
     assert.ok(online.includes(planRules[state].label));
   }
+});
+
+test('single candle replay uses its own cutoff, not the last signal change or the end of the year',()=>{
+  const signals=contributionHistory(archive,sample);
+  for(const {rows} of Object.values(views)){
+    for(const row of rows){
+      const replay=periodReplay(row,signals);
+      assert.equal(replay.label,signals.get(row.date).operation);
+      assert.equal(replay.state,signals.get(row.date).state);
+    }
+  }
+  const jun=views.month.rows.find(r=>r.label==='2026-06');
+  assert.deepEqual(periodReplay(jun,signals),{state:'trim',label:'考虑减仓',fraction:0});
+  const mid=study(archive,'2026-06-12').month.rows.at(-1);
+  assert.equal(periodReplay(mid,signals).label,'暂停定投');
+  const last=views.month.rows.at(-1);
+  assert.equal(periodReplay(last,signals,sample).label,'待更新');
+  assert.equal(periodReplay(jun,signals,sample).label,'考虑减仓');
+  assert.equal(periodReplay(timeline(views.year.rows,'year')[0],signals),null);
+  assert.equal(periodReplay(views.year.rows[0],signals).label,'样本不足');
 });
 
 test('annual bars use the last close of the previous calendar year and exclude the open year from statistics',()=>{

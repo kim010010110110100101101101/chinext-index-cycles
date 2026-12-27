@@ -33,7 +33,7 @@ export function timeline(quotes,freq) {
   return gap.concat(quotes);
 }
 
-export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{}) {
+export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{},onPeriod=()=>{}) {
   const rows=timeline(quotes,freq),gap=rows.length-quotes.length;
   const el=document.querySelector('.plot'),nav=document.querySelector('.navigator');
   const slider=nav.querySelector('.pan'),range=nav.querySelector('.shown');
@@ -116,11 +116,13 @@ export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{}) {
     const scroller=el.querySelector('.viewport'),focus=el.querySelector('.focus'),tip=el.querySelector('.tip');
     const key=el.querySelector('.volume-key'),bars=scroller.querySelectorAll('.volume-bar');
     const before=el.querySelector('.before-launch');
-    let activeBar,volumeIndex;
-    function showVolume(i,highlight=false){
-      if(volumeIndex===i && Boolean(activeBar)===highlight)return;
-      volumeIndex=i;
+    let activeBar,periodIndex,focused;
+    function showPeriod(i,highlight=false){
+      if(periodIndex===i && focused===highlight)return;
+      periodIndex=i;
+      focused=highlight;
       const r=rows[i];
+      onPeriod(r,highlight);
       activeBar?.classList.remove('active');
       activeBar=highlight?bars[i-gap]:null;
       activeBar?.classList.add('active');
@@ -145,7 +147,7 @@ export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{}) {
     function hide(){
       tip.hidden=true;
       focus.innerHTML='';
-      showVolume(bounds()[1]);
+      showPeriod(bounds()[1]);
     }
     function sync(){
       const pos=clamp(scroller.scrollLeft,0,travel);
@@ -155,7 +157,7 @@ export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{}) {
         before.style.width=size+'px';
         before.firstElementChild.hidden=size<120;
       }
-      if(!travel){showVolume(n-1);return;}
+      if(!travel){showPeriod(n-1);return;}
       for(const t of ticks){
         t.node.style.visibility=t.x-pos<inset-1 || t.x-pos>view-inset+1?'hidden':'visible';
       }
@@ -167,7 +169,7 @@ export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{}) {
       const [a,b]=bounds();
       range.textContent=rows[a].label+' — '+rows[b].label;
       slider.setAttribute('aria-valuetext',range.textContent);
-      if(tip.hidden)showVolume(b);
+      if(tip.hidden)showPeriod(b);
       else if(scroller.scrollLeft!==tipScroll)hide();
     }
     function seek(offset){
@@ -185,7 +187,7 @@ export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{}) {
       index=clamp(i,0,n-1);
       const r=rows[index],xx=x(index);
       tipScroll=scroller.scrollLeft;
-      showVolume(index,true);
+      showPeriod(index,true);
       focus.innerHTML=line(xx,top,xx,volumeBottom,'#7990b2','4 3');
       if (r.unpublished){
         tip.innerHTML=`<b>${r.label} 年 · 指数尚未发布</b><div>首个交易日为 ${quotes[0].from}</div>`;
@@ -193,7 +195,7 @@ export function plot(quotes,mode,showMA,freq,initial=1,remember=()=>{}) {
         focus.innerHTML+=`<circle cx="${xx}" cy="${y(r.close)}" r="4" fill="#3568ec" stroke="white" stroke-width="1.6"/>`;
         tip.innerHTML=`<b>${r.label}${r.inaugural?' · 发布首期':r.partial?' · 未完结':''}</b>`+
         (r.days>1?`<div>${r.from} 至 ${r.date}</div>`:'')+
-        [['开盘',num(r.open)],['最高',num(r.high)],['最低',num(r.low)],['收盘',num(r.close)],
+        [['状态复盘',r.replay.label],['开盘',num(r.open)],['最高',num(r.high)],['最低',num(r.low)],['收盘',num(r.close)],
          ['涨跌',delta(r.change)+' / '+pct(r.rate)],['振幅',pct(r.amplitude,false)],
          ['成交量',r.volume.toLocaleString('en-US')+' 手'],
          ...(freq==='day'?[]:[['日均成交量',volumeText(r.dailyVolume)]]),

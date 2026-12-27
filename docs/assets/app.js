@@ -1,4 +1,4 @@
-import {planRules,contributionHistory,awaitingClose} from './strategy.js';
+import {planRules,contributionHistory,awaitingClose,periodReplay} from './strategy.js';
 import {study,periods,swings,startYear} from './research.js';
 import {num,delta,pct,spark,plot,volumeText} from './chart.js';
 
@@ -25,18 +25,18 @@ const volumeCell=v=>`<span title="${Math.round(v).toLocaleString('en-US')} 手">
 const summaryPair=(key,val)=>`<div class="row"><span>${key}</span><b>${val}</b></div>`;
 
 const planStates=['normal','pause','trim','exit'];
-function stateReplay(selected){
-  const start=new Map();
-  for(const s of signals.values())start.set(s.state,s.since);
-  return `<div class="state-replay" role="group" aria-label="定投状态复盘">
-    <div class="replay-title"><b>状态复盘</b><small>点击查看最近触发日</small></div>
-    <div class="state-list">${planStates.map(state=>{
-      const label=planRules[state].label,day=start.get(state);
-      return `<button class="state-item" data-state="${state}" ${state===selected?'aria-current="true"':''}
-        ${day?`data-date="${day}" aria-label="复盘${day}的${label}信号"`:'disabled'}>
-        <b>${label}</b><span>${day??'尚未触发'}</span></button>`;
-    }).join('')}</div>
-  </div>`;
+function stateReplay(row,focused){
+  const title=`<div class="replay-title"><b>状态复盘</b><small>${periods[freq]}线 · ${focused?'所选周期':'区间末期'}</small></div>`;
+  if(row.unpublished)return title+`<div class="replay-period">${row.label} 年 · 指数尚未发布</div>`;
+  const s=row.replay;
+  const period=row.from===row.date?row.date:row.from+' 至 '+row.date;
+  const budget=s.fraction==null?'—':s.fraction*100+'%';
+  return title+`<div class="replay-period">
+      <time datetime="${row.date}">${period}</time>
+      <span class="state-item" data-state="${s.state}">${s.label}</span>
+    </div>
+    <div class="replay-values"><span>收盘 <b>${num(row.close)}</b> 点</span>
+      <span>计划投入 <b>${budget}</b></span></div>`;
 }
 
 function rules(selected){
@@ -88,7 +88,7 @@ function planCard(){
         ${[['60 日均线',num(s.ma60)],['250 日均线',num(s.ma250)],['偏离 250 日均线',pct(s.deviation)],['距 250 日收盘高点',pct(s.drawdown)]].map(([k,v])=>`<div>${k}<b>${v}</b></div>`).join('')}
       </div>
     </div>
-    ${stateReplay(outdated?null:s.state)}
+    <div class="state-replay" role="group" aria-label="定投状态复盘"></div>
     <details><summary>定投规则与风险</summary>${rules(outdated?null:s.state)}${exitHistory()}</details>
   </section>`;
 }
@@ -165,7 +165,10 @@ function market() {
       <p class="note">点击截止日复盘。定投参考取截止日的收盘信号。清仓只触发一次，期内的清仓与恢复日期可在上方规则中查看。区间起算点为 ${rows[0].base} 的 ${num(rows[0].previous)} 点。${rows[0].inaugural?'发布首期仅覆盖 2010-06-01 起的实际行情，按发布基点计算涨跌。':''}</p>
     </section>`;
   const key=date+'-'+freq;
-  observer=plot(rows.map(r=>({...r,short:short(r)})),mode,showMA,freq,offsets.get(key),x=>offsets.set(key,x));
+  const replay=$('.state-replay');
+  const quotes=rows.map(r=>({...r,short:short(r),replay:periodReplay(r,signals,stale?latest:null)}));
+  observer=plot(quotes,mode,showMA,freq,offsets.get(key),x=>offsets.set(key,x),
+    (row,focused)=>{replay.innerHTML=stateReplay(row,focused);});
   $('#ma').onchange=e=>{showMA=e.target.checked;render();};
   $('#download').onclick=()=>csv(rows);
 }
@@ -225,7 +228,7 @@ function method(){
     <p>优先使用<a href="https://quote.eastmoney.com/zs399006.html">东方财富</a>日线，备用来源为<a href="https://www.szse.cn/">深交所</a>近期日线，仅补充新增交易日。交易日优先采用深交所日历。GitHub Actions 每周一至周五北京时间 16:13 更新，18:13 和 22:13 补查。按交易日历跳过无新增行情的休市日，实际执行可能受队列影响。16 时前排除当天行情，缺少交易日、点位或成交量异常时保留上一版。<a href="https://github.com/kim010010110110100101101101/chinext-index-cycles/actions">查看运行记录</a></p>
     <h2>点位与周期</h2>
     <p>自 ${days[0]} 起保存每日开盘、最高、最低、收盘和成交量。日线看近 3 个月，周线看近 1 年，月线看近 10 年，年线时间轴从 2000 年开始。日线和 ISO 周线按期末日期筛选，保留完整首周。月线取最近 120 个自然月。年线保留 2000 年以来已有的全部年份，含当年。2000—2009 年没有创业板指行情，图表标明空档，统计和导出不计入这些年份。年度涨跌以上年最后交易日收盘为基准。按<a href="https://www.szse.cn/api/report/ShowReport/data?SHOWTYPE=JSON&amp;CATALOGID=1812&amp;TABKEY=tab1&amp;txtQueryDate=399006">深交所指数列表</a>，创业板指于 2010-06-01 发布。首年从发布日开始，以基点计算涨跌。发布首年和首周不计入完整周期统计。复盘只使用所选日期及此前的记录，非交易日回退到最近的前一个交易日。</p>
-    <p>图表默认停在所选日期的末期。数据超过一屏时，可以按住图表左右拖动、在手机上滑动或拖动时间滑条。左右方向键逐期查看，Home 和 End 跳至两端。拖动只改变图上显示的时间，区间统计和导出保留全部所选周期。</p>
+    <p>图表默认停在所选日期的末期。状态复盘只显示一条记录，默认取可见区间最右侧的一期。悬停、点按或按方向键可查看对应周期最后一个交易日的状态。移开鼠标或按 Esc 返回可见区间末期。数据超过一屏时，可以按住图表左右拖动、在手机上滑动或拖动时间滑条。左右方向键逐期查看，Home 和 End 跳至两端。拖动只改变图上显示的时间，区间统计和导出保留全部所选周期。</p>
     <p>各期取第一天开盘、最后一天收盘和期内盘中最高最低点。遇相同极值记录最后出现日。涨跌点数为期末收盘减上期收盘，涨跌幅再除以上期收盘。振幅为最高与最低点之差除以上期收盘。区间位置为（当前收盘 − 区间最低）÷（区间最高 − 区间最低），并非历史分位数。</p>
     <p>K 线和成交量柱的红色表示收盘高于开盘，绿色表示低于开盘。卡片与明细用红绿表示与前收盘相比的涨跌，颜色可能与 K 线不同。蓝色虚线标示最新收盘。MA5、MA10 为最近 5、10 期收盘的算术平均，随周期切换，历史不足时留空。</p>
     <h2>成交量</h2>
