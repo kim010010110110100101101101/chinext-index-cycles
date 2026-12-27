@@ -114,3 +114,13 @@ test('published archive and offline document match the validated input',()=>{
   assert.ok(file.includes('window.ARCHIVE='));
   assert.doesNotMatch(file,/src="assets\/|href="assets\//);
 });
+
+test('SSE backup confirms holiday closure and rejects a stale clock',async()=>{
+  const {sseTarget}=await import('../scripts/feeds.mjs');
+  const js='var systemDate_global = "2027-01-03"; var whetherTradeDate_global=false; var lastTradeDate_global="2026-12-31";';
+  assert.equal(sseTarget(js,new Date('2027-01-03T14:00:00Z')),'2026-12-31');
+  assert.throws(()=>sseTarget(js,new Date('2027-01-04T00:05:00Z')));
+  const open=js.replace('2027-01-03','2027-01-04').replace('false','true');
+  assert.equal(sseTarget(open,new Date('2027-01-04T01:00:00Z')),'2026-12-31');
+  assert.equal(sseTarget(open,new Date('2027-01-04T14:00:00Z')),'2027-01-04');
+});
